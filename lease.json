@@ -9,11 +9,9 @@
     "docs/claims.md",
     "site/content/cli.md"
   ],
-  "claimed_at": "2026-11-29T16:41:54Z",
-  "expires_at": "2026-12-02T16:41:54Z",
+  "claimed_at": "2026-11-29T18:04:17Z",
+  "expires_at": "2026-12-02T18:04:17Z",
   "branches": [
-    "t-130-brief",
-    "t-130",
     "t-130b",
     "t-130c"
   ]
