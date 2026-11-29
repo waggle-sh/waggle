@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -34,6 +35,7 @@ type Snapshot struct {
 	Bad    []Bad
 	LogOID string
 	Hive   int
+	Head   string // remote default branch head, 40 lower-case hex; "" when the remote has none
 }
 
 // entry is the outcome of reading one claim commit.
@@ -112,7 +114,7 @@ func (s *Store) List(ctx context.Context) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	res, err := s.readRefs(ctx, lsPattern, LogRef)
+	res, err := s.readRefs(ctx, "HEAD", lsPattern, LogRef)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -121,7 +123,31 @@ func (s *Store) List(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{Claims: cl, Bad: bad, LogOID: res.LogOID, Hive: res.Hive}, nil
+	return Snapshot{Claims: cl, Bad: bad, LogOID: res.LogOID, Hive: res.Hive, Head: res.Head}, nil
+}
+
+// ErrFetchByOID means the server refused a fetch of one commit by oid. There is
+// no fallback to a branch name.
+var ErrFetchByOID = errors.New("claims store: server refused fetch by object id")
+
+var strictOID = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// FetchCommit fetches the one commit oid into the private mirror, under
+// refs/waggle/claims-seen/commit/, never under refs/waggle/claims/. oid must be
+// 40 lower-case hex; anything else fails before git runs.
+func (s *Store) FetchCommit(ctx context.Context, oid string) error {
+	if !strictOID.MatchString(oid) {
+		return errors.New("claims store: invalid object id")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.fetches.Add(1)
+	_, err := s.git(ctx, nil, nil, "fetch", "--no-tags", "--quiet", s.remote, oid+":"+seenPrefix+"commit/"+oid)
+	if err != nil && ctx.Err() == nil {
+		return fmt.Errorf("%w: %w", ErrFetchByOID, err)
+	}
+	return err
 }
 
 type item struct{ key, oid string }
