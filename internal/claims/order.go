@@ -57,10 +57,11 @@ type Candidate struct {
 }
 
 // idTail splits id at its last '-' and parses the tail as dotted integers,
-// returned as digit strings without leading zeros.
+// returned as digit strings without leading zeros. An id with no '-' is its
+// own tail, so it counts only when it is made of digits and dots.
 func idTail(id string) ([]string, bool) {
 	i := strings.LastIndexByte(id, '-')
-	if i < 0 || i == len(id)-1 {
+	if i == len(id)-1 {
 		return nil, false
 	}
 	parts := strings.Split(id[i+1:], ".")
