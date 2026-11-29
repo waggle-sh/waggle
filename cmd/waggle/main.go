@@ -67,6 +67,8 @@ func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 		return runClaim(rest, stdout, stderr)
 	case "release":
 		return runTaskRelease(rest, stdout, stderr)
+	case "claims":
+		return runClaims(rest, stdout, stderr)
 	case "force-release":
 		return runForceRelease(rest, stdout, stderr)
 	case "nectar":
@@ -98,7 +100,7 @@ func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 }
 
 // commandNames lists every subcommand, for "did you mean" hints.
-var commandNames = []string{"init", "decide", "gate", "dispatch", "claim", "release", "force-release", "nectar", "vote", "quorum", "uninstall", "status", "hives", "pace", "upgrade", "doctor", "telemetry", "version", "help"}
+var commandNames = []string{"init", "decide", "gate", "dispatch", "claim", "claims", "release", "force-release", "nectar", "vote", "quorum", "uninstall", "status", "hives", "pace", "upgrade", "doctor", "telemetry", "version", "help"}
 
 // nearCommand returns the command closest to word within edit distance 2,
 // or "" when none is that close.
