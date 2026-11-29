@@ -114,7 +114,7 @@ func asClaimError(err error) *claimError {
 	case errors.As(err, &de) && de.Code == dispatch.ExitUsage:
 		return &claimError{"usage", 2, err}
 	}
-	return &claimError{"environment", 3, err}
+	return cerr("environment", 3, "git or remote failure; claim state unchanged")
 }
 
 // failClaims prints err for o and returns its exit code.
@@ -353,21 +353,21 @@ func claimOnce(ctx context.Context, env *claimEnv, task claims.Task, in claimInp
 	}
 	res := claimResult{Claim: c, Outcome: "claimed"}
 	if err := env.remember(c.Key, c.OID); err != nil {
-		res.Warnings = append(res.Warnings, "could not record the claim oid for claims --check: "+err.Error())
+		res.Warnings = append(res.Warnings, "could not record the claim oid; run waggle claims --check")
 	}
 	if afterWrite != nil {
 		afterWrite()
 	}
 	v2, err := env.view(ctx)
 	if err != nil {
-		return res, cerr("environment", 3, "claim %s was written (%s) but the overlap re-check failed: %v; run waggle claims --check %s", c.Key, c.OID[:12], err, c.Key)
+		return res, cerr("environment", 3, "claim %s was written (%s) but the overlap re-check failed; run waggle claims --check %s", c.Key, c.OID[:12], c.Key)
 	}
 	cs := claims.Overlaps(me, v2.Held)
 	if !claims.Loses(cs) {
 		return res, nil
 	}
 	if err := env.Store.Release(ctx, c, env.Holder, claims.ReasonBackedOff); err != nil {
-		res.Warnings = append(res.Warnings, "the back-off release failed: "+err.Error())
+		res.Warnings = append(res.Warnings, "the back-off release failed; run waggle claims --check")
 	} else {
 		env.forget(c.Key)
 	}

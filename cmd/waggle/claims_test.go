@@ -743,4 +743,123 @@ func TestClaimsUsageText(t *testing.T) {
 	if exit := runMain([]string{"claims", "-h"}, nil, &out, &errb, os.Getenv); exit != 0 || !strings.Contains(errb.String(), "Usage: waggle claims") {
 		t.Errorf("claims -h: %d %q", exit, errb.String())
 	}
+	var usage bytes.Buffer
+	printUsageTo(&usage)
+	if !strings.Contains(usage.String(), "\n  claims ") || !strings.Contains(usage.String(), "<task|key>") {
+		t.Errorf("usage lacks claims or <task|key>:\n%s", usage.String())
+	}
+}
+
+// clLeak fails if text holds a temp-dir path or a remote URL.
+func clLeak(t *testing.T, what, text string, secrets ...string) {
+	t.Helper()
+	for _, s := range secrets {
+		if s != "" && strings.Contains(text, s) {
+			t.Errorf("%s leaks %q: %q", what, s, text)
+		}
+	}
+	if strings.Contains(text, os.TempDir()) {
+		t.Errorf("%s leaks a temp path: %q", what, text)
+	}
+}
+
+func TestClaimsEnvironmentErrorIsFixed(t *testing.T) {
+	raw := errors.New("fatal: unable to access 'https://user:token@example.com/x.git': " + os.TempDir() + "/repo")
+	ce := asClaimError(raw)
+	if ce.code != "environment" || ce.exit != 3 || ce.Error() != "git or remote failure; claim state unchanged" {
+		t.Errorf("got %s/%d %q", ce.code, ce.exit, ce.Error())
+	}
+	clLeak(t, "environment message", ce.Error(), "token", "example.com")
+}
+
+func TestClaimsNoPathOrURLInOutput(t *testing.T) {
+	clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+
+	// (a) the remote is gone: listing fails in git, and the text names no path or URL.
+	gone := remote + ".moved"
+	if err := os.Rename(remote, gone); err != nil {
+		t.Fatal(err)
+	}
+	exit, out, errb := clRun(runClaims, "--repo", repo)
+	if exit != 3 {
+		t.Errorf("(a) exit %d", exit)
+	}
+	clLeak(t, "(a) stdout", out, remote, repo)
+	clLeak(t, "(a) stderr", errb, remote, repo)
+	exit, out, errb = clRun(runClaim, "BACK-1", "--owner", "alice", "--json", "--repo", repo)
+	if exit != 3 {
+		t.Errorf("(a) claim exit %d", exit)
+	}
+	clLeak(t, "(a) claim json", out, remote, repo)
+	clLeak(t, "(a) claim stderr", errb, remote, repo)
+	if err := os.Rename(gone, remote); err != nil {
+		t.Fatal(err)
+	}
+
+	// (b) the re-list after the write fails.
+	afterWrite = func() {
+		afterWrite = nil
+		if err := os.Rename(remote, gone); err != nil {
+			t.Error(err)
+		}
+	}
+	exit, out, errb = clRun(runClaim, "BACK-2", "--owner", "alice", "--repo", repo)
+	if exit != 3 || !strings.Contains(errb, "overlap re-check failed; run waggle claims --check bl-back-2") {
+		t.Errorf("(b) exit %d stderr %q", exit, errb)
+	}
+	clLeak(t, "(b) stdout", out, remote, repo)
+	clLeak(t, "(b) stderr", errb, remote, repo)
+	if err := os.Rename(gone, remote); err != nil {
+		t.Fatal(err)
+	}
+	afterWrite = nil
+
+	// (c) the claim oid cannot be recorded: the git directory path is not named.
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, err := openClaimEnv(repo, "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.common = file
+	task, _ := claims.ParseTyped("BACK-3")
+	res, err := claimOnce(context.Background(), env, task, claimInput{})
+	if err != nil || len(res.Warnings) != 1 || res.Warnings[0] != "could not record the claim oid; run waggle claims --check" {
+		t.Fatalf("(c) err %v warnings %q", err, res.Warnings)
+	}
+	clLeak(t, "(c) warning", res.Warnings[0], file, repo)
+
+	// (d) a rival wins after the write and the back-off release fails: the warning is fixed text.
+	base := claimNow()
+	other := clStore(t, remote, base.Add(-time.Hour))
+	afterWrite = func() {
+		afterWrite = nil
+		if _, err := other.Create(context.Background(), clRec("c", "carol", base.Add(-30*time.Minute), "src/q")); err != nil {
+			t.Error(err)
+		}
+		clGit(t, remote, "", "update-ref", "-d", "refs/waggle/claims/bl-back-4")
+	}
+	env, err = openClaimEnv(repo, "bob", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, _ = claims.ParseTyped("BACK-4")
+	res, err = claimOnce(context.Background(), env, task, claimInput{Paths: []string{"src/q/z"}})
+	if err == nil {
+		t.Fatal("(d) want an overlap error")
+	}
+	for _, w := range res.Warnings {
+		if w != "the back-off release failed; run waggle claims --check" {
+			t.Errorf("(d) warning %q", w)
+		}
+		clLeak(t, "(d) warning", w, remote, repo)
+	}
+	if len(res.Warnings) != 1 {
+		t.Errorf("(d) warnings %q", res.Warnings)
+	}
+	clLeak(t, "(d) error", asClaimError(err).Error(), remote, repo)
 }
