@@ -6,10 +6,11 @@
   "gate": "full",
   "directories": [
     "cmd/waggle",
+    "docs/claims.md",
     "site/content/cli.md"
   ],
-  "claimed_at": "2026-11-29T18:17:03Z",
-  "expires_at": "2026-12-02T18:17:03Z",
+  "claimed_at": "2026-11-29T23:20:21Z",
+  "expires_at": "2026-12-02T23:20:21Z",
   "branches": [
     "t-130b",
     "t-130c"
