@@ -84,7 +84,8 @@ Record rules (T-127, phase `t-127`):
 - **Takeover** only after expiry plus grace, with the expected old value: `--force-with-lease=<ref>:<oid it read>`. A takeover is a child commit of the expired claim, so its history stays. Two takers race on the old oid and one wins.
 - **Batch renew.** `waggle renew --mine` renews every claim the caller holds in one atomic push, each ref with its own expected old value. If a ref moved, the push is retried without it and that claim is reported lost.
 - **Release.** `waggle release <key>` deletes the ref with its expected old value and, in the same atomic push, appends an entry to `refs/waggle/claim-log`.
-- **Log entry fields:** key, holder, reason, time. The reason is one of `released`, `merged`, `backed-off`, `taken-over`, `expired`. The entry is one JSON object on one line plus a newline: `v` (1), `key`, `holder`, `reason`, `at` (UTC, second precision) and, when known, `oid` (the claim commit it closes, 40 lower-case hex). It is read with the same size cap as a record. How the entries are stored in `refs/waggle/claim-log` is not specified here; T-145 decides.
+- **Log entry fields:** key, holder, reason, time. The reason is one of `released`, `merged`, `backed-off`, `taken-over`, `expired`. The entry is one JSON object on one line plus a newline: `v` (1), `key`, `holder`, `reason`, `at` (UTC, second precision) and, when known, `oid` (the claim commit it closes, 40 lower-case hex). It is read with the same size cap as a record.
+- **Ref and log shape.** A claim ref points at a commit whose tree is one file, `claim.json`, with the message `claim <key>`. A create commit has no parent; a renew or takeover commit has the previous claim commit as its parent. `refs/waggle/claim-log` points at a chain of commits, newest first, each with one file, `entry.json` (the entry above), the message `log <key> <reason>`, and the previous tip as its parent. Every write is one atomic push with an expected old value on each ref it moves.
 - **Release on merge.** A merged PR that names the task, by a `Waggle-Task: <key>` trailer or `Closes #<n>` for an issue task, is released by the sweep (section 7a) without a command.
 - **Do I still hold this?** `waggle claims --check <key>` exits 0 only if the caller's claim is live and its oid is the one it last wrote. Dispatch and the queen run it before every push to a PR branch and before opening a PR; a lost claim stops the work.
 
@@ -169,7 +170,17 @@ Failure modes: clock skew (grace and the read-side cap); a zombie holder after a
 
 ## 8. Setting up a repo by hand (dogfood)
 
-**Planned, built by T-130 and T-132:** none of these keys is read by any released binary.
+**The CLI (T-130).** These verbs read no `claims:` block. A key comes first, so `waggle claim BACK-260 --paths src/export`; an argument that is not a key (`T-<n>`, bare digits, anything starting with `-`) still goes to the hive `claim` and `release`.
+
+- `waggle claim <key> [--paths a,b] [--lead <name>] [--workers w1,w2] [--title <text>] [--branch <name>] [--ttl <duration>] [--owner <login>] [--max-per-holder <n>] [--repo <dir>] [--json]` claims a key nobody holds, then runs the overlap check of section 5.
+- `waggle release <key> [--merged] [--owner <login>] [--repo <dir>] [--json]` gives the claim back.
+- `waggle claims [--mine] [--check <key>] [--owner <login>] [--repo <dir>] [--json]` lists claims, hive leases and unreadable refs; `--check` is the "do I still hold this" test of section 3.
+- A key is typed as the source shows it: `BACK-260`, `#123`, `gh-123`, or a `bl-` key. A Backlog.md id is two or more letters, a dash and digits. An `h-` key needs the id, so type the id.
+- The holder is `--owner`, else `keeper_id` in `.waggle/control/local.yaml`. The remote is `forge.remote` when the config names one, else `origin`.
+- Exit codes: 0 done, 1 interrupted, 2 usage, 3 environment, 4 refused. Error codes: `already_claimed`, `overlap`, `holder_cap`, `lost`, `not_holder`, `expired`, `bad_ref`, `invalid_key`, `usage`, `environment`, `interrupted`.
+- `scope`, `renew --mine` and takeover are not in this build.
+
+**Planned, built by T-132:** the settings below are not read by any released binary. `claims.max_per_holder` is planned and not read: today the cap is `--max-per-holder` (default 5) and lease length is `--ttl`.
 
 Put a `claims:` block in a root `waggle.yml` for a claims-only repo, or in `.waggle/control/config.yaml` for a hive repo. The loader reads exactly one and fails if both exist (the approved Q-T124-10 recommendation).
 
@@ -182,6 +193,6 @@ The block holds these settings:
 - The two labels.
 - The sweep interval (default 15 minutes).
 
-Only `claims.sources` and `claims.max_per_holder` are named in the design. The other key names are not specified here; T-130 decides.
+Only `claims.sources` and `claims.max_per_holder` are named in the design. The other key names are not specified here; a later config ticket decides.
 
 Create the two labels, `claimed` and `waggle-task`, in the repo. Run `waggle sweep` from a timer every 15 minutes, with a fine-grained token limited to the repo's contents and issues. Do not use a GitHub-hosted scheduled workflow: it is delayed under load and a custom ref push triggers none.
