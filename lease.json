@@ -5,14 +5,12 @@
   "role": "builder",
   "gate": "full",
   "directories": [
-    "cmd/waggle/claim.go",
-    "cmd/waggle/claims.go",
-    "cmd/waggle/claims_test.go",
-    "cmd/waggle/main.go",
-    "docs/claims.md"
+    "cmd/waggle",
+    "docs/claims.md",
+    "site/content/cli.md"
   ],
-  "claimed_at": "2026-11-29T16:04:11Z",
-  "expires_at": "2026-12-02T16:04:11Z",
+  "claimed_at": "2026-11-29T16:41:54Z",
+  "expires_at": "2026-12-02T16:41:54Z",
   "branches": [
     "t-130-brief",
     "t-130",
