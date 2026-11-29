@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package store
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/waggle-sh/waggle/internal/claims"
+)
+
+// Claim is one readable claim and the commit that holds it.
+type Claim struct {
+	Key, Ref, OID string
+	Record        claims.Record
+}
+
+// Bad is a ref that is not a readable claim. Rule names the rule that failed,
+// never a value read from the remote.
+type Bad struct{ Key, OID, Rule string }
+
+// Snapshot is one listing. Both slices are sorted by key in byte order.
+type Snapshot struct {
+	Claims []Claim
+	Bad    []Bad
+	LogOID string
+	Hive   int
+}
+
+// entry is the outcome of reading one claim commit.
+type entry struct {
+	rec  claims.Record
+	rule string // empty when rec is valid
+}
+
+type memoKey struct{ key, oid string }
+
+// memo caches parse results by (key, oid). A commit is immutable, so a hit
+// needs no fetch and no blob read.
+type memo struct {
+	mu     sync.Mutex
+	m      map[memoKey]entry
+	parses int
+}
+
+func (c *memo) get(key, oid string) (entry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[memoKey{key, oid}]
+	return e, ok
+}
+
+func (c *memo) put(key, oid string, e entry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[memoKey]entry{}
+	}
+	c.m[memoKey{key, oid}] = e
+}
+
+// parse decodes data once per (key, oid).
+func (c *memo) parse(key, oid string, data []byte) entry {
+	if e, ok := c.get(key, oid); ok {
+		return e
+	}
+	rec, err := claims.ParseRecord(data, key)
+	e := entry{rec: rec}
+	if err != nil {
+		e = entry{rule: ruleOf(err)}
+	}
+	c.mu.Lock()
+	c.parses++
+	c.mu.Unlock()
+	c.put(key, oid, e)
+	return e
+}
+
+// prune drops every entry that is not in refs (key to oid).
+func (c *memo) prune(refs map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.m {
+		if refs[k.key] != k.oid {
+			delete(c.m, k)
+		}
+	}
+}
+
+// ruleOf names the failed rule without any remote value.
+func ruleOf(err error) string {
+	var re *claims.RecordError
+	if errors.As(err, &re) {
+		return re.Field + ": " + re.Rule
+	}
+	return "unreadable"
+}
+
+// List reads every claim ref in one ls-remote, fetches the commits not yet
+// held into the private mirror and reads claim.json from each. A bad ref is
+// reported in Bad; it never fails the listing.
+func (s *Store) List(ctx context.Context) (Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	res, err := s.readRefs(ctx, lsPattern, LogRef)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	s.memo.prune(res.Refs)
+	cl, bad, err := s.load(ctx, res.Refs)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Claims: cl, Bad: bad, LogOID: res.LogOID, Hive: res.Hive}, nil
+}
+
+type item struct{ key, oid string }
+
+// load reads the claim commits of refs (key to oid), sorted by key.
+func (s *Store) load(ctx context.Context, refs map[string]string) ([]Claim, []Bad, error) {
+	keys := make([]string, 0, len(refs))
+	for k := range refs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var todo []item
+	got := map[string]entry{}
+	for _, k := range keys {
+		if e, ok := s.memo.get(k, refs[k]); ok {
+			got[k] = e
+		} else {
+			todo = append(todo, item{k, refs[k]})
+		}
+	}
+	if len(todo) > 0 {
+		es, err := s.readAll(ctx, todo)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i, it := range todo {
+			got[it.key] = es[i]
+		}
+	}
+	var cl []Claim
+	var bad []Bad
+	for _, k := range keys {
+		e := got[k]
+		if e.rule != "" {
+			bad = append(bad, Bad{Key: k, OID: refs[k], Rule: e.rule})
+			continue
+		}
+		ref, _ := claims.RefName(k)
+		cl = append(cl, Claim{Key: k, Ref: ref, OID: refs[k], Record: e.rec})
+	}
+	return cl, bad, nil
+}
+
+// checked is one line of cat-file --batch-check. typ is "" for a missing object.
+type checked struct {
+	oid, typ string
+	size     int
+}
+
+// batchCheck asks cat-file --batch-check about names, one answer per name.
+func (s *Store) batchCheck(ctx context.Context, names []string) ([]checked, error) {
+	out, err := s.git(ctx, []byte(strings.Join(names, "\n")+"\n"), nil, "cat-file", "--batch-check")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != len(names) {
+		return nil, errors.New("claims store: short cat-file --batch-check output")
+	}
+	res := make([]checked, len(lines))
+	for i, l := range lines {
+		if f := strings.Fields(l); len(f) == 3 {
+			size, err := strconv.Atoi(f[2])
+			if err != nil || size < 0 {
+				return nil, errors.New("claims store: bad cat-file --batch-check size")
+			}
+			res[i] = checked{oid: f[0], typ: f[1], size: size}
+		}
+	}
+	return res, nil
+}
+
+// readAll returns one entry per item. It fetches what the local object
+// database lacks (by ref name), checks sizes before reading and never fails
+// on a hostile ref.
+func (s *Store) readAll(ctx context.Context, todo []item) ([]entry, error) {
+	oids := make([]string, len(todo))
+	for i, it := range todo {
+		oids[i] = it.oid
+	}
+	types, err := s.batchCheck(ctx, oids)
+	if err != nil {
+		return nil, err
+	}
+	var miss []int
+	for i, t := range types {
+		if t.typ == "" {
+			miss = append(miss, i)
+		}
+	}
+	if len(miss) > 0 {
+		if err := s.fetchSeen(ctx, todo, miss); err != nil {
+			return nil, err
+		}
+		again := make([]string, len(miss))
+		for j, i := range miss {
+			again[j] = oids[i]
+		}
+		re, err := s.batchCheck(ctx, again)
+		if err != nil {
+			return nil, err
+		}
+		for j, i := range miss {
+			types[i] = re[j]
+		}
+	}
+	out := make([]entry, len(todo))
+	var commits []int
+	for i, t := range types {
+		switch {
+		case t.typ == "":
+			out[i] = entry{rule: "object missing"} // not memoized: the caller lists again
+		case t.typ != "commit":
+			out[i] = entry{rule: "not a commit"}
+		default:
+			commits = append(commits, i)
+		}
+		if t.typ != "" && t.typ != "commit" {
+			s.memo.put(todo[i].key, todo[i].oid, out[i])
+		}
+	}
+	return out, s.readClaimFiles(ctx, todo, out, commits)
+}
+
+// readClaimFiles fills out[i] for each i in commits from <oid>:claim.json.
+func (s *Store) readClaimFiles(ctx context.Context, todo []item, out []entry, commits []int) error {
+	if len(commits) == 0 {
+		return nil
+	}
+	names := make([]string, len(commits))
+	for j, i := range commits {
+		names[j] = todo[i].oid + ":" + claimFile
+	}
+	sizes, err := s.batchCheck(ctx, names)
+	if err != nil {
+		return err
+	}
+	var read []int
+	var blobs bytes.Buffer
+	for j, i := range commits {
+		c := sizes[j]
+		switch {
+		case c.typ != "blob":
+			out[i] = entry{rule: "no claim.json"}
+		case c.size > MaxBlobBytes:
+			out[i] = entry{rule: "over size cap"}
+		default:
+			read = append(read, i)
+			blobs.WriteString(c.oid + "\n")
+			continue
+		}
+		s.memo.put(todo[i].key, todo[i].oid, out[i])
+	}
+	if len(read) == 0 {
+		return nil
+	}
+	data, err := s.git(ctx, blobs.Bytes(), nil, "cat-file", "--batch")
+	if err != nil {
+		return err
+	}
+	rd := bufio.NewReader(bytes.NewReader(data))
+	for _, i := range read {
+		header, err := rd.ReadString('\n')
+		f := strings.Fields(header)
+		if err != nil || len(f) != 3 || f[1] != "blob" {
+			return errors.New("claims store: unexpected cat-file --batch output")
+		}
+		size, err := strconv.Atoi(f[2])
+		if err != nil || size < 0 || size > MaxBlobBytes {
+			return errors.New("claims store: unexpected cat-file --batch size")
+		}
+		body := make([]byte, size+1)
+		if _, err := io.ReadFull(rd, body); err != nil {
+			return fmt.Errorf("claims store: short cat-file --batch output: %w", err)
+		}
+		s.blobReads.Add(1)
+		s.blobBytes.Add(int64(size))
+		out[i] = s.memo.parse(todo[i].key, todo[i].oid, body[:size])
+	}
+	return nil
+}
+
+// fetchSeen fetches the refs of todo[miss] by name into the private mirror.
+// One batch is tried first; if it fails (a ref moved or went away) each ref is
+// tried alone and the ones that still fail stay missing.
+func (s *Store) fetchSeen(ctx context.Context, todo []item, miss []int) error {
+	var specs []string
+	for _, i := range miss {
+		specs = append(specs, "+"+claimPrefix+todo[i].key+":"+seenPrefix+todo[i].key)
+	}
+	for chunk := range slices.Chunk(specs, 200) {
+		s.fetches.Add(int64(len(chunk)))
+		args := append([]string{"fetch", "--no-tags", "--quiet", s.remote}, chunk...)
+		if _, err := s.git(ctx, nil, nil, args...); err == nil {
+			continue
+		} else if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		for _, spec := range chunk {
+			if _, err := s.git(ctx, nil, nil, "fetch", "--no-tags", "--quiet", s.remote, spec); err != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+	}
+	return nil
+}
