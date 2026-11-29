@@ -8183,7 +8183,7 @@
 - **Tickets:** T-131, T-145
 - **Supersedes:** none
 
-**Question:** T-131's brief answers Q-T131-1 with option 1: T-145 phase t-145b adds Snapshot.Head and (*Store) FetchCommit. Phase t-145b merged (#383) before the T-131 brief (#382), so neither exists. Where do they go?
+**Question:** T-131's brief answers Q-T131-1 with option 1: T-145 phase t-145b adds Snapshot.Head and (*Store) FetchCommit. Phase t-145b (#383) was built before the T-131 brief (#382) merged, and it merged without them, so neither exists. Where do they go?
 
 **Options considered:**
 1. A follow-up phase t-145c under a renewed T-145 claim on internal/claims/store only, built as Q-T131-1 option 1 describes.
@@ -8192,7 +8192,7 @@
 
 **Hive recommendation:** Option 1.
 
-**Keeper choice:** Option 1. The Head Keeper approved the T-131 brief and its recommendations on 2026-11-29 at 7:25 AM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3391), in the words "Head Keeper approve and merge the T-131 brief, Waggle #382? → Yes, approve and merge (recommended)". Per the D-409 reading (approving a brief approves each of its Recommended answers), that covers Q-T131-1 option 1; the orchestrator ruled that the only change is the phase name, t-145c, because t-145b had merged. The t-145c PR comes to the Head Keeper as a normal merge card.
+**Keeper choice:** Option 1. The Head Keeper approved the T-131 brief and its recommendations on 2026-11-29 at 7:25 AM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3391), in the words "Head Keeper approve and merge the T-131 brief, Waggle #382? → Yes, approve and merge (recommended)". The basis is that brief approval: per the orchestrator's standing reading, first applied under D-409 (which itself records an explicit approval of a brief and all scout picks, not a general rule), it covers Q-T131-1 option 1, and the orchestrator ruled that the only change is the phase name, t-145c, because t-145b had merged. The Head Keeper accepted this record on 2026-11-29, read at 3:10 PM Pacific Time (Orca item 11, event e3597), in the words "For #389 (T-145 records), move it to a records claim as #361 and #374 did, and accept its reviews file and WAGGLE.md rule change? → Yes, records path". The t-145c PR comes to the Head Keeper as a normal merge card. From now on, a Recommended answer that changes another ticket's merged phase goes to the Head Keeper on a card.
 
 **Rationale:** The store package is T-145's; keeping both additions there keeps one owner for the ls-remote and fetch rules and keeps T-131 at one ls-remote per next. The lease is internal/claims/store only and does not overlap T-130 or T-142.
 
@@ -8212,7 +8212,7 @@
 
 **Hive recommendation:** Option 1.
 
-**Keeper choice:** Option 1, on the same reading as the T-131 Q-T131-1 entry. The Head Keeper approved the T-130 brief on 2026-11-29 at 7:25 AM Pacific Time (Orca item 11, event e3391), in the words "Head Keeper approve and merge the T-130 brief, Waggle #381? → Yes, approve and merge (recommended)". Per the D-409 reading that covers Q-T130-3 option 1; the orchestrator ruled that only the phase name changes. The t-145d PR comes to the Head Keeper as a normal merge card.
+**Keeper choice:** Option 1, on the same reading as the T-131 Q-T131-1 entry. The Head Keeper approved the T-130 brief on 2026-11-29 at 7:25 AM Pacific Time (Orca item 11, event e3391), in the words "Head Keeper approve and merge the T-130 brief, Waggle #381? → Yes, approve and merge (recommended)". The basis is that brief approval, on the orchestrator's standing reading as in D-422; it covers Q-T130-3 option 1, and the orchestrator ruled that only the phase name changes. The Head Keeper accepted this record on 2026-11-29, read at 3:10 PM Pacific Time (Orca item 11, event e3597), in the words "For #389 (T-145 records), move it to a records claim as #361 and #374 did, and accept its reviews file and WAGGLE.md rule change? → Yes, records path". The t-145d PR comes to the Head Keeper as a normal merge card.
 
 **Rationale:** Option 3 is not atomic and writes a false log entry; option 2 splits the package between two tickets. T-130 phase t-130b is requeued after t-145d merges.
 
@@ -8232,6 +8232,6 @@
 
 **Hive recommendation:** Option 1.
 
-**Keeper choice:** Option 1, on the same reading as D-422 and D-423. The Head Keeper approved the T-142 brief with its merge (#377); per the D-409 reading that approval covers Q-T142-7 option 1, and the orchestrator's ruling for D-422 and D-423 (only the phase name changes when the named phase has already merged) applies the same way here. The t-127c PR comes to the Head Keeper as a normal merge card.
+**Keeper choice:** Option 1. The Head Keeper approved the T-142 brief (#377 at 1f50f5a) on 2026-11-28, read at 4:12 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3137), in the words "Approve the T-127, T-145 and T-142 brief PRs at their current heads? → Approve all three (recommended)". The basis is that brief approval, on the orchestrator's standing reading as in D-422; it covers Q-T142-7 option 1, and the orchestrator's ruling for D-422 and D-423 (only the phase name changes when the named phase has already merged) applies the same way here. The Head Keeper accepted this record on 2026-11-29, read at 3:10 PM Pacific Time (Orca item 11, event e3597), in the words "For #389 (T-145 records), move it to a records claim as #361 and #374 did, and accept its reviews file and WAGGLE.md rule change? → Yes, records path". The t-127c PR (#392) merged under e3597 as ef8a584.
 
 **Rationale:** The order rules are T-127's; keeping the id rule there keeps one owner for CompareIDs and keeps Candidate.ID the source's own id. The lease is two files in internal/claims and does not overlap T-130, T-142 or T-145. T-142 phase t-142b is requeued after t-127c merges.
