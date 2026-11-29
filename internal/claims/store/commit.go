@@ -97,20 +97,26 @@ func (s *Store) gitOID(ctx context.Context, stdin []byte, env []string, args ...
 // A tip another writer pushed is fetched first, into a private mirror ref, so
 // git can use it as a parent.
 func (s *Store) writeLogCommit(ctx context.Context, e claims.LogEntry, tip string) (string, error) {
-	if tip != "" {
-		have, err := s.batchCheck(ctx, []string{tip})
-		if err != nil {
-			return "", err
-		}
-		if have[0].typ == "" {
-			if _, err := s.git(ctx, nil, nil, "fetch", "--no-tags", "--quiet", s.remote, "+"+LogRef+":"+logSeenRef); err != nil {
-				return "", err
-			}
-		}
+	if err := s.haveLogTip(ctx, tip); err != nil {
+		return "", err
 	}
 	files, err := buildLogFiles(e)
 	if err != nil {
 		return "", err
 	}
 	return s.writeCommit(ctx, files, tip, "log "+e.Key+" "+e.Reason)
+}
+
+// haveLogTip makes sure tip ("" is fine) is in the local object database,
+// fetching the log into a private mirror ref when it is not.
+func (s *Store) haveLogTip(ctx context.Context, tip string) error {
+	if tip == "" {
+		return nil
+	}
+	have, err := s.batchCheck(ctx, []string{tip})
+	if err != nil || have[0].typ != "" {
+		return err
+	}
+	_, err = s.git(ctx, nil, nil, "fetch", "--no-tags", "--quiet", s.remote, "+"+LogRef+":"+logSeenRef)
+	return err
 }

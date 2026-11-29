@@ -163,6 +163,51 @@ func preflightRelease(c Claim, as, reason string, now time.Time) error {
 	return nil
 }
 
+// preflightTakeover applies the who-and-when rules of Takeover: prev must name
+// a writable ref, rec must be a valid record for the same key, and prev must be
+// past expiry plus grace.
+func preflightTakeover(prev Claim, rec claims.Record, now time.Time) error {
+	if _, err := checkClaim(prev); err != nil {
+		return err
+	}
+	if rec.Key != prev.Key {
+		return wrap(prev.Key, errors.New("record key differs from the claim key"))
+	}
+	if !prev.Record.CanTakeOver(now) {
+		return wrap(prev.Key, ErrNotTakeable)
+	}
+	return rec.Validate()
+}
+
+// Takeover replaces a claim that is past expiry plus grace. One atomic push
+// moves the claim ref from prev.OID to a child commit of prev.OID holding rec
+// and appends a taken-over entry for the previous holder to the log. A claim
+// that moved meanwhile is ErrLost.
+func (s *Store) Takeover(ctx context.Context, prev Claim, rec claims.Record) (Claim, error) {
+	now := s.now()
+	err := preflightTakeover(prev, rec, now)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return Claim{}, err
+	}
+	files, err := buildClaimFiles(rec)
+	if err != nil {
+		return Claim{}, err
+	}
+	oid, err := s.writeCommit(ctx, files, prev.OID, "claim "+rec.Key)
+	if err != nil {
+		return Claim{}, err
+	}
+	e := claims.LogEntry{V: claims.RecordVersion, Key: prev.Key, Holder: prev.Record.Holder,
+		Reason: claims.ReasonTakenOver, At: now.UTC().Truncate(time.Second), Oid: prev.OID}
+	if err := s.writeAndLog(ctx, prev.Key, prev.Ref, prev.OID, oid, e); err != nil {
+		return Claim{}, err
+	}
+	return Claim{Key: rec.Key, Ref: prev.Ref, OID: oid, Record: rec}, nil
+}
+
 // Create writes a new claim: one push of a parentless commit that must not
 // find the ref. A lost race is a *HeldError.
 func (s *Store) Create(ctx context.Context, rec claims.Record) (Claim, error) {
