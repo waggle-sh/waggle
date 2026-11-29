@@ -4,9 +4,71 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/waggle-sh/waggle/internal/claims"
 )
+
+// G16
+func TestReadLog(t *testing.T) {
+	isolate(t)
+	remote := newRemote(t)
+	ctx := context.Background()
+	s := newStore(t, remote, t0)
+	if items, err := s.ReadLog(ctx, 10); err != nil || len(items) != 0 {
+		t.Fatalf("absent log: %v, %v", items, err)
+	}
+	for _, step := range []struct{ task, as, reason string }{
+		{"one", "alice", "released"}, {"two", "bob", "merged"}, {"three", "carol", "backed-off"},
+	} {
+		c, err := s.Create(ctx, recFor(step.task, step.as, t0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Release(ctx, c, step.as, step.reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := recFor("four", "dave", t0)
+	prev, err := s.Create(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := old.EffectiveExpiry().Add(claims.Grace)
+	taker := newStore(t, remote, late)
+	if _, err := taker.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taker.Takeover(ctx, prev, recFor("four", "erin", late)); err != nil {
+		t.Fatal(err)
+	}
+	reader := newStore(t, remote, t0) // a clone that holds none of the log commits
+	items, err := reader.ReadLog(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range items {
+		got = append(got, it.Entry.Key+" "+it.Entry.Reason)
+	}
+	want := []string{"bl-four taken-over", "bl-three backed-off", "bl-two merged", "bl-one released"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("entries %v, want %v", got, want)
+	}
+	if items[0].Entry.Holder != "dave" || items[0].Entry.Oid != prev.OID || items[0].OID != g(t, remote, "", "rev-parse", LogRef) {
+		t.Fatalf("newest entry %+v", items[0])
+	}
+	if two, err := reader.ReadLog(ctx, 2); err != nil || len(two) != 2 || two[1].Entry.Key != "bl-three" {
+		t.Fatalf("max 2: %v, %v", two, err)
+	}
+	plant(t, remote, LogRef, logFile, []byte("PLANTED-MARKER"), g(t, remote, "", "rev-parse", LogRef))
+	after, err := reader.ReadLog(ctx, 10)
+	if err != nil || len(after) != 4 || after[0].Entry.Reason != "taken-over" {
+		t.Fatalf("with an unreadable entry on top: %v, %v", after, err)
+	}
+}
 
 func TestMemo(t *testing.T) {
 	var m memo

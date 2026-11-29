@@ -304,6 +304,71 @@ func (s *Store) readClaimFiles(ctx context.Context, todo []item, out []entry, co
 	return nil
 }
 
+// MaxLogRead caps the commits one ReadLog walks.
+const MaxLogRead = 1000
+
+// LogItem is one audit entry and the commit that holds it.
+type LogItem struct {
+	OID   string
+	Entry claims.LogEntry
+}
+
+// ReadLog walks the log newest first through at most max commits (capped at
+// MaxLogRead) and returns the readable entries. A commit without a readable
+// entry.json is skipped. An absent log is an empty list.
+func (s *Store) ReadLog(ctx context.Context, max int) ([]LogItem, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if max <= 0 {
+		return nil, nil
+	}
+	res, err := s.readRefs(ctx, LogRef)
+	if err != nil || res.LogOID == "" {
+		return nil, err
+	}
+	if err := s.haveLogTip(ctx, res.LogOID); err != nil {
+		return nil, err
+	}
+	out, err := s.git(ctx, nil, nil, "rev-list", "--first-parent", "--max-count="+strconv.Itoa(min(max, MaxLogRead)), res.LogOID, "--")
+	if err != nil {
+		return nil, err
+	}
+	var items []LogItem
+	for _, oid := range strings.Fields(string(out)) {
+		if !oidPat.MatchString(oid) {
+			return nil, errors.New("claims store: bad rev-list output")
+		}
+		data, ok, err := s.readBlob(ctx, oid+":"+logFile)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		if e, err := claims.ParseLogEntry(data); err == nil {
+			items = append(items, LogItem{OID: oid, Entry: e})
+		}
+	}
+	return items, nil
+}
+
+// readBlob reads the blob named by spec when it is one within MaxBlobBytes;
+// the size is checked before the content is read.
+func (s *Store) readBlob(ctx context.Context, spec string) ([]byte, bool, error) {
+	c, err := s.batchCheck(ctx, []string{spec})
+	if err != nil || c[0].typ != "blob" || c[0].size > MaxBlobBytes {
+		return nil, false, err
+	}
+	data, err := s.git(ctx, nil, nil, "cat-file", "blob", c[0].oid)
+	if err != nil {
+		return nil, false, err
+	}
+	s.blobReads.Add(1)
+	s.blobBytes.Add(int64(len(data)))
+	return data, len(data) == c[0].size, nil
+}
+
 // fetchSeen fetches the refs of todo[miss] by name into the private mirror.
 // One batch is tried first; if it fails (a ref moved or went away) each ref is
 // tried alone and the ones that still fail stay missing.
