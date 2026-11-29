@@ -6,16 +6,14 @@
   "gate": "full",
   "directories": [
     "docs/claims.md",
-    "internal/claims/key.go",
-    "internal/claims/key_test.go",
-    "internal/claims/record.go",
-    "internal/claims/record_test.go"
+    "internal/claims/order.go",
+    "internal/claims/order_test.go",
+    "internal/claims/overlap.go",
+    "internal/claims/overlap_test.go"
   ],
-  "claimed_at": "2026-11-29T00:17:14Z",
-  "expires_at": "2026-12-02T00:17:14Z",
+  "claimed_at": "2026-11-29T02:04:17Z",
+  "expires_at": "2026-12-02T02:04:17Z",
   "branches": [
-    "t-127-brief",
-    "t-127",
     "t-127b"
   ]
 }
