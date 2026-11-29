@@ -165,7 +165,7 @@ Failure modes: clock skew (grace and the read-side cap); a zombie holder after a
 2. The position of the task's source in `claims.sources`. A source not listed sorts last, then by name.
 3. `ordinal` ascending, a task that has one before a task that has none.
 4. Oldest first by creation time, a task with no time last.
-5. The source's own id: the tail after the last `-` as dotted numbers (`task-4.2` before `task-4.10` before `task-12`); an id with no numeric tail after one with; then the whole id in byte order.
+5. The source's own id: the tail after the last `-`, or the whole id when it has no `-` and is only digits and dots, as dotted numbers (`task-4.2` before `task-4.10` before `task-12`); an id with no numeric tail after one with; then the whole id in byte order.
 6. The key in byte order.
 
 ## 8. Setting up a repo by hand (dogfood)
