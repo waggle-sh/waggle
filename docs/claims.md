@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Waggle claims: specification
 
-**Status:** this is a spec for the claims layer being built (T-127 onward). Nothing in it ships until those tickets merge, except the Level 0 convention in [examples/agents-md-claims.md](../examples/agents-md-claims.md), which needs only `gh`. Where the design is silent, this page says "not specified here; T-127 decides". The design is the approved T-124 brief (D-417).
+**Status:** this is a spec for the claims layer being built (T-127 onward). The record and log entry rules of sections 2 and 3 are built in T-127 phase `t-127`. Nothing in it ships until those tickets merge, except the Level 0 convention in [examples/agents-md-claims.md](../examples/agents-md-claims.md), which needs only `gh`. Where the design is silent, this page says "not specified here; T-127 decides". The design is the approved T-124 brief (D-417).
 
 Backlog.md (or a GitHub issue, or a hive task) says what the work is. Waggle says who holds it now, until when, and what it touches.
 
@@ -32,21 +32,21 @@ One flat ref per task, `refs/waggle/claims/<key>`, nothing under it. The lead ho
 
 | Field | Type | Cap or note | Required |
 | --- | --- | --- | --- |
-| `v` | number | always 1 | not specified here; T-127 decides |
-| `key` | string | section 1 rules | not specified here; T-127 decides |
-| `source` | string | `backlog` or `github` | not specified here; T-127 decides |
-| `task` | string | the source's own id | not specified here; T-127 decides |
-| `title` | string | 120 bytes | not specified here; T-127 decides |
-| `holder` | string | a GitHub login | not specified here; T-127 decides |
-| `lead` | string | the lead's name, for example `team-a-lead` | not specified here; T-127 decides |
-| `workers` | list of strings | 8 short names | not specified here; T-127 decides |
+| `v` | number | always 1 | yes |
+| `key` | string | section 1 rules | yes, and it must equal the key of `source` and `task`, and the ref name |
+| `source` | string | `backlog` or `github` | yes |
+| `task` | string | the source's own id | yes, at most 200 bytes |
+| `title` | string | 120 bytes | optional, may be empty |
+| `holder` | string | a GitHub login | yes |
+| `lead` | string | the lead's name, for example `team-a-lead` | yes, 1 to 64 bytes |
+| `workers` | list of strings | 8 short names | optional, starts as `[]`; each name at most 32 bytes |
 | `paths` | list of strings | 5 (section 5) | optional, starts as `[]` |
-| `scoped_at` | time | used only for the overlap tie-break (section 5); hive leases have none; when it is set and whether a scope change resets it: not specified here; T-127 decides | not specified here; T-127 decides |
-| `claimed_at` | time |  | not specified here; T-127 decides |
-| `renewed_at` | time |  | not specified here; T-127 decides |
-| `expires_at` | time | at most 24 hours after `renewed_at` (section 4) | not specified here; T-127 decides |
+| `scoped_at` | time | used only for the overlap tie-break (section 5); hive leases have none; when it is set and whether a scope change resets it: not specified here; T-127 decides | yes when `paths` is not empty, and not before `claimed_at`; an empty `paths` has none |
+| `claimed_at` | time |  | yes |
+| `renewed_at` | time |  | yes, not before `claimed_at` |
+| `expires_at` | time | at most 24 hours after `renewed_at` (section 4) | yes, not before `renewed_at` |
 | `issue` | number | the mirrored issue, if any | optional |
-| `branch` | string |  | optional |
+| `branch` | string | 200 bytes | optional |
 
 Example:
 
@@ -70,13 +70,21 @@ Example:
 }
 ```
 
+Record rules (T-127, phase `t-127`):
+
+- A holder matches a GitHub login (`[bot]` suffix allowed). `key` must be the key that section 1 gives `source` and `task`, and it must equal the ref name it was read from; a record that fails either is malformed.
+- Times are read as RFC 3339 at any offset and written as UTC with a `Z` and no fraction. `scoped_at` is never before `claimed_at`. A non-empty `paths` needs a `scoped_at`, and an empty `paths` has none. `paths` is stored already cleaned, sorted and without duplicates, and may be empty.
+- Display fields (`title`, `lead`, worker names, `branch`) are strict on write: over the cap or holding a control character is an error. On read they are cut to the cap and stripped of control characters instead of failing, and only the first 8 workers are kept, so an over-long title written by another client cannot hide a claim. The holder, key, paths and times are never repaired on read.
+- A record over 64 KiB, with more than one JSON value, or with a wrong type is refused before any field is used. Unknown fields are ignored on read and dropped when the record is rewritten, so an older client that rewrites a record loses a field it does not know.
+- A reader flags a time more than the grace after its own clock as skewed. The flag is for the sweep report; it never changes whether a claim is held.
+
 ## 3. Ref operations
 
 - **Atomic create.** `git push --atomic --force-with-lease=<ref>: origin <commit>:<ref>`. The push fails if the ref exists, and the loser is told who holds it.
 - **Takeover** only after expiry plus grace, with the expected old value: `--force-with-lease=<ref>:<oid it read>`. A takeover is a child commit of the expired claim, so its history stays. Two takers race on the old oid and one wins.
 - **Batch renew.** `waggle renew --mine` renews every claim the caller holds in one atomic push, each ref with its own expected old value. If a ref moved, the push is retried without it and that claim is reported lost.
 - **Release.** `waggle release <key>` deletes the ref with its expected old value and, in the same atomic push, appends an entry to `refs/waggle/claim-log`.
-- **Log entry fields:** key, holder, reason, time. The reason is one of `released`, `merged`, `backed-off`, `taken-over`, `expired`. The on-disk encoding is not specified here; T-127 decides.
+- **Log entry fields:** key, holder, reason, time. The reason is one of `released`, `merged`, `backed-off`, `taken-over`, `expired`. The entry is one JSON object on one line plus a newline: `v` (1), `key`, `holder`, `reason`, `at` (UTC, second precision) and, when known, `oid` (the claim commit it closes, 40 lower-case hex). It is read with the same size cap as a record. How the entries are stored in `refs/waggle/claim-log` is not specified here; T-145 decides.
 - **Release on merge.** A merged PR that names the task, by a `Waggle-Task: <key>` trailer or `Closes #<n>` for an issue task, is released by the sweep (section 7a) without a command.
 - **Do I still hold this?** `waggle claims --check <key>` exits 0 only if the caller's claim is live and its oid is the one it last wrote. Dispatch and the queen run it before every push to a PR branch and before opening a PR; a lost claim stops the work.
 
