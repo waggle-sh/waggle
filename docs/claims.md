@@ -41,7 +41,7 @@ One flat ref per task, `refs/waggle/claims/<key>`, nothing under it. The lead ho
 | `lead` | string | the lead's name, for example `team-a-lead` | yes, 1 to 64 bytes |
 | `workers` | list of strings | 8 short names | optional, starts as `[]`; each name at most 32 bytes |
 | `paths` | list of strings | 5 (section 5) | optional, starts as `[]` |
-| `scoped_at` | time | used only for the overlap tie-break (section 5); hive leases have none; when it is set and whether a scope change resets it: not specified here; T-127 decides | not specified here; T-127 decides |
+| `scoped_at` | time | used only for the overlap tie-break (section 5); hive leases have none; when it is set and whether a scope change resets it: not specified here; T-127 decides | yes when `paths` is not empty, and not before `claimed_at`; an empty `paths` has none |
 | `claimed_at` | time |  | yes |
 | `renewed_at` | time |  | yes, not before `claimed_at` |
 | `expires_at` | time | at most 24 hours after `renewed_at` (section 4) | yes, not before `renewed_at` |
