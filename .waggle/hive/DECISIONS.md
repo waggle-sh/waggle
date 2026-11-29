@@ -8215,3 +8215,23 @@
 **Keeper choice:** Option 1, on the same reading as the T-131 Q-T131-1 entry. The Head Keeper approved the T-130 brief on 2026-11-29 at 7:25 AM Pacific Time (Orca item 11, event e3391), in the words "Head Keeper approve and merge the T-130 brief, Waggle #381? → Yes, approve and merge (recommended)". Per the D-409 reading that covers Q-T130-3 option 1; the orchestrator ruled that only the phase name changes. The t-145d PR comes to the Head Keeper as a normal merge card.
 
 **Rationale:** Option 3 is not atomic and writes a false log entry; option 2 splits the package between two tickets. T-130 phase t-130b is requeued after t-145d merges.
+
+## D-424: T-142 Q-T142-7: numeric tail for all-digit ids as T-127 phase t-127c
+
+- **Date:** 2026-11-29
+- **Kind:** technical
+- **Tickets:** T-127, T-142
+- **Supersedes:** none
+
+**Question:** T-142's brief answers Q-T142-7 with option 1: T-127 phase t-127b makes CompareIDs treat an all-digit id as a numeric tail. Phase t-127b merged (#379) without it, and the t-142b build stopped before writing code because test I4 needs it. Where does it go?
+
+**Options considered:**
+1. A follow-up phase t-127c under a renewed T-127 claim on internal/claims/order.go and order_test.go only.
+2. Q-T142-7 option 2: T-142 sets Candidate.ID to the key (gh-9).
+3. Q-T142-7 option 3: accept byte-order ties and change I4.
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, on the same reading as D-422 and D-423. The Head Keeper approved the T-142 brief with its merge (#377); per the D-409 reading that approval covers Q-T142-7 option 1, and the orchestrator's ruling for D-422 and D-423 (only the phase name changes when the named phase has already merged) applies the same way here. The t-127c PR comes to the Head Keeper as a normal merge card.
+
+**Rationale:** The order rules are T-127's; keeping the id rule there keeps one owner for CompareIDs and keeps Candidate.ID the source's own id. The lease is two files in internal/claims and does not overlap T-130, T-142 or T-145. T-142 phase t-142b is requeued after t-127c merges.
