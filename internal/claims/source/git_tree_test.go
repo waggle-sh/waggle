@@ -14,6 +14,25 @@ import (
 	"testing"
 )
 
+// isolate skips without git and keeps every child away from the user's config.
+func isolate(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, k := range scrubbedGitEnv {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "fx", "GIT_AUTHOR_EMAIL": "fx@localhost",
+		"GIT_COMMITTER_NAME": "fx", "GIT_COMMITTER_EMAIL": "fx@localhost"} {
+		t.Setenv(k, v)
+	}
+}
+
 func gitRun(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
@@ -51,6 +70,7 @@ func commitAll(t *testing.T, dir string) string {
 }
 
 func TestGitTreeReadDirAndRead(t *testing.T) { // G1
+	isolate(t)
 	dir := newRepo(t)
 	big := bytes.Repeat([]byte("x"), 70*1024)
 	data := []byte("line one\nline two\n\x00\xff")
@@ -137,6 +157,7 @@ func TestGitTreeReadDirAndRead(t *testing.T) { // G1
 }
 
 func TestOpenGitTreeHead(t *testing.T) {
+	isolate(t)
 	dir := newRepo(t)
 	writeFile(t, dir, "a", []byte("a"), 0o644)
 	head := commitAll(t, dir)
@@ -164,6 +185,7 @@ func TestScrubbedGitEnvMatchesStore(t *testing.T) {
 }
 
 func TestGitTreeBadPaths(t *testing.T) { // G2
+	isolate(t)
 	dir := newRepo(t)
 	writeFile(t, dir, "a/b.md", []byte("b"), 0o644)
 	head := commitAll(t, dir)
@@ -193,6 +215,7 @@ func TestGitTreeBadPaths(t *testing.T) { // G2
 }
 
 func TestBacklogOverGitTreeIgnoresWorkingTree(t *testing.T) { // B7
+	isolate(t)
 	dir := newRepo(t)
 	writeFile(t, dir, "backlog/tasks/a.md", []byte(task("id: A", "status: To Do")), 0o644)
 	writeFile(t, dir, "backlog/tasks/b.md", []byte(task("id: B", "status: To Do")), 0o644)
