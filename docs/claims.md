@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Waggle claims: specification
 
-**Status:** this is a spec for the claims layer being built (T-127 onward). The record and log entry rules of sections 2 and 3 are built in T-127 phase `t-127`. Nothing in it ships until those tickets merge, except the Level 0 convention in [examples/agents-md-claims.md](../examples/agents-md-claims.md), which needs only `gh`. Where the design is silent, this page says "not specified here; T-127 decides". The design is the approved T-124 brief (D-417).
+**Status:** this is a spec for the claims layer being built (T-127 onward). The record and log entry rules of sections 2 and 3 are built in T-127 phase `t-127`, and the overlap, holder cap and order rules of sections 5, 7 and 7b in phase `t-127b`. Nothing in it ships until those tickets merge, except the Level 0 convention in [examples/agents-md-claims.md](../examples/agents-md-claims.md), which needs only `gh`. Where the design is silent, this page says "not specified here; T-127 decides". The design is the approved T-124 brief (D-417).
 
 Backlog.md (or a GitHub issue, or a hive task) says what the work is. Waggle says who holds it now, until when, and what it touches.
 
@@ -41,7 +41,7 @@ One flat ref per task, `refs/waggle/claims/<key>`, nothing under it. The lead ho
 | `lead` | string | the lead's name, for example `team-a-lead` | yes, 1 to 64 bytes |
 | `workers` | list of strings | 8 short names | optional, starts as `[]`; each name at most 32 bytes |
 | `paths` | list of strings | 5 (section 5) | optional, starts as `[]` |
-| `scoped_at` | time | used only for the overlap tie-break (section 5); hive leases have none; when it is set and whether a scope change resets it: not specified here; T-127 decides | yes when `paths` is not empty, and not before `claimed_at`; an empty `paths` has none |
+| `scoped_at` | time | used only for the overlap tie-break (section 5); hive leases have none; set when `paths` first becomes non-empty, and reset by a scope change that widens it (section 5) | yes when `paths` is not empty, and not before `claimed_at`; an empty `paths` has none |
 | `claimed_at` | time |  | yes |
 | `renewed_at` | time |  | yes, not before `claimed_at` |
 | `expires_at` | time | at most 24 hours after `renewed_at` (section 4) | yes, not before `renewed_at` |
@@ -107,7 +107,13 @@ Git makes each ref atomic but not the set, so overlap is checked after the write
 4. If an overlapping claim wins, back off. A claim made with paths deletes itself (log reason `backed-off`). A scope change reverts to the previous scope and the claim stays.
 5. Report the holder of the winning claim.
 
+**Which paths overlap.** Two paths overlap when, after ASCII case folding, they are equal or one is a prefix of the other on a segment boundary: `internal/comb` overlaps `internal/comb/x` and `Internal/Comb`, not `internal/combx`. Only ASCII letters fold. A claim with no paths overlaps nothing.
+
+**Who counts as held.** A new-kind claim is held while live or in grace. A hive lease is held while its `expires_at` is after now, with no grace, as today's `waggle claim` reads it.
+
 **A live hive lease (`ticket-<n>`) always wins.** Between two new-kind claims, the winner is the smaller `scoped_at`, then the smaller key in byte order, so every reader of one snapshot picks the same winner.
+
+**The scope change rule.** `scoped_at` is set to the time of the change when `paths` goes from empty to non-empty. A later change keeps it when every new path equals or lies inside an old path (the scope narrowed or stayed). It resets to the time of the change when any new path is not covered by an old one (the scope widened), so a claim cannot widen over a path another claim scoped first and keep its old priority. Clearing `paths` clears `scoped_at`. A scope change that loses the overlap reverts to the old record, which restores the old `scoped_at`.
 
 Two writers whose pushes and re-lists interleave can each miss the other. The next renew runs the check again, so a double hold between two new-kind claims lasts at most one renewal interval. A double hold against a hive lease ends when the new-kind claim backs off at its next renew (a hive lease written after the new claim still wins, since today's `waggle claim` checks only other `ticket-` refs). `claims --check` before a push catches either sooner.
 
@@ -127,7 +133,7 @@ Claims are cooperative. A claim stops honest agents and people from colliding. I
 
 Cheap protections:
 
-- At most 5 live claims per holder by default (`claims.max_per_holder`).
+- At most 5 held claims per holder by default (`claims.max_per_holder`). Live and grace claims count, the holder is compared with ASCII case folding, renewing a claim already held never adds one, and hive leases are not counted (a keeper id is not a GitHub login). A refusal names the count and the limit, never a login.
 - A 24 hour maximum lease, enforced on write and on read.
 - A 10 minute grace window.
 - A claim log entry on every Waggle release, and a "claim vanished" notice when a claim disappears without one.
@@ -149,6 +155,17 @@ Failure modes: clock skew (grace and the read-side cap); a zombie holder after a
 - **Memory.** `refs/waggle/sweep-state`, written only by the sweep with an expected old value: the time of its last run and the claim oids it saw. It is a hint, not claim state. When it is missing or damaged, the sweep looks back 24 hours and skips vanished notices for that run.
 - **Scope of writes.** The sweep writes only new-kind claim refs. It never deletes, releases or takes over a `ticket-<n>` ref. For hive claims it only renders window issues and reports.
 - **Rate budget.** The sweep and the CLI together stay under 6 pushes a minute and about 100 API calls an hour for a repo with tens of live claims.
+
+## 7b. The order `next` offers
+
+`next` sorts the tasks it may offer by these steps, each breaking the ties of the one before:
+
+1. Bucket 0 to 4. A GitHub issue takes the lowest of its `priority: p0` to `priority: p3` labels (any case, the space after the colon optional) as bucket 0 to 3. A Backlog.md task maps its priority by position in the configured list (default `high, medium, low`): the first is bucket 1, the second 2, the third and any later 3. A hive task, an unknown priority and no priority are bucket 4.
+2. The position of the task's source in `claims.sources`. A source not listed sorts last, then by name.
+3. `ordinal` ascending, a task that has one before a task that has none.
+4. Oldest first by creation time, a task with no time last.
+5. The source's own id: the tail after the last `-` as dotted numbers (`task-4.2` before `task-4.10` before `task-12`); an id with no numeric tail after one with; then the whole id in byte order.
+6. The key in byte order.
 
 ## 8. Setting up a repo by hand (dogfood)
 
