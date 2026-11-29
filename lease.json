@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "ticket_id": "T-127",
+  "keeper_id": "paulternate19",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "docs/claims.md",
+    "internal/claims/key.go",
+    "internal/claims/key_test.go",
+    "internal/claims/record.go",
+    "internal/claims/record_test.go"
+  ],
+  "claimed_at": "2026-11-29T00:17:06Z",
+  "expires_at": "2026-11-29T02:17:06Z",
+  "branches": [
+    "t-127-brief",
+    "t-127",
+    "t-127b"
+  ]
+}
