@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "ticket_id": "T-145",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "internal/claims/store"
+  ],
+  "claimed_at": "2026-11-29T18:06:09Z",
+  "expires_at": "2026-12-02T18:06:09Z",
+  "branches": [
+    "t-145c"
+  ]
+}
