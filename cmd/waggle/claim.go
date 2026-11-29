@@ -230,6 +230,9 @@ func parseTaskArgs(fs *flag.FlagSet, args []string) (task string, extra int, cod
 // orchestrator. Exit codes: 0 done, 1 interrupted, 2 usage, 3 environment, 4
 // refused.
 func runClaim(args []string, stdout, stderr io.Writer) int {
+	if rest, ok := claimsRoute(args); ok {
+		return runClaimKey(rest, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("claim", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -304,6 +307,9 @@ func runClaim(args []string, stdout, stderr io.Writer) int {
 // runTaskRelease implements `waggle release <task>`: it gives back your claim
 // once the ticket's branch has merged, with --owner and JSON output.
 func runTaskRelease(args []string, stdout, stderr io.Writer) int {
+	if rest, ok := claimsRoute(args); ok {
+		return runReleaseKey(rest, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("release", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
