@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "ticket_id": "T-146",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "internal/scaffold/templates/roles/guard.md",
+    "internal/scaffold/templates/roles/queen.md"
+  ],
+  "claimed_at": "2026-11-29T23:22:26Z",
+  "expires_at": "2026-12-02T23:22:26Z",
+  "branches": [
+    "t-146"
+  ]
+}
