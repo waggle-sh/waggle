@@ -8175,3 +8175,43 @@
 **Keeper choice:** Option 1 for both, approved by the Head Keeper on 2026-11-27, read at 8:43 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e2391), in the words "Approve waggle #371 (the README leads with claims; bee words move to a glossary)? → Approve, merge it" and "Approve waggle #373 (the T-144 brief for moving Expo's backlog to Backlog.md files)? → Approve, merge it". The waggle-approve line and an approving review were posted at 286ab6d3643eebba002beb4f4dd1ff6fb304dce8, and #373 merged through the gate with the head pinned, no bypass, as 5849ade. #371 then took a main-only catch-up to c66a515cb6236bc137a837cce98f41ed40f956fc (net diff unchanged), the code-owner approval was posted there, and it merged through the gate, no bypass, as 90539d8. The T-126 claim was then released as merged.
 
 **Rationale:** T-126 is the README step of T-124 section 11 (before outreach). The T-144 brief is build order step 5; its questions go to the Head Keeper on one card before any dispatch. The README's older Status table (latest release v0.1.1, rows marked on main that are in v0.1.4) was stale before T-126 and is left for a follow-up.
+
+## D-422: T-131 Q-T131-1: Snapshot.Head and FetchCommit as T-145 phase t-145c
+
+- **Date:** 2026-11-29
+- **Kind:** technical
+- **Tickets:** T-131, T-145
+- **Supersedes:** none
+
+**Question:** T-131's brief answers Q-T131-1 with option 1: T-145 phase t-145b adds Snapshot.Head and (*Store) FetchCommit. Phase t-145b merged (#383) before the T-131 brief (#382), so neither exists. Where do they go?
+
+**Options considered:**
+1. A follow-up phase t-145c under a renewed T-145 claim on internal/claims/store only, built as Q-T131-1 option 1 describes.
+2. Q-T131-1 option 2: the T-131 lease gains internal/claims/store/head.go and head_test.go.
+3. Q-T131-1 option 3: next runs its own ls-remote HEAD and fetch.
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1. The Head Keeper approved the T-131 brief and its recommendations on 2026-11-29 at 7:25 AM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3391), in the words "Head Keeper approve and merge the T-131 brief, Waggle #382? → Yes, approve and merge (recommended)". Per the D-409 reading (approving a brief approves each of its Recommended answers), that covers Q-T131-1 option 1; the orchestrator ruled that the only change is the phase name, t-145c, because t-145b had merged. The t-145c PR comes to the Head Keeper as a normal merge card.
+
+**Rationale:** The store package is T-145's; keeping both additions there keeps one owner for the ls-remote and fetch rules and keeps T-131 at one ls-remote per next. The lease is internal/claims/store only and does not overlap T-130 or T-142.
+
+## D-423: T-130 Q-T130-3: store Update as T-145 phase t-145d
+
+- **Date:** 2026-11-29
+- **Kind:** technical
+- **Tickets:** T-130, T-145
+- **Supersedes:** none
+
+**Question:** T-130's brief answers Q-T130-3 with option 1: T-145 phase t-145b adds (*Store) Update. Phase t-145b merged (#383) without it, and the t-130b build stopped before writing code because scope needs it. Where does it go?
+
+**Options considered:**
+1. A follow-up phase t-145d under the T-145 claim on internal/claims/store only, after t-145c.
+2. Q-T130-3 option 2: the T-130 lease gains internal/claims/store/update.go.
+3. Q-T130-3 option 3: scope as Release then Create.
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, on the same reading as the T-131 Q-T131-1 entry. The Head Keeper approved the T-130 brief on 2026-11-29 at 7:25 AM Pacific Time (Orca item 11, event e3391), in the words "Head Keeper approve and merge the T-130 brief, Waggle #381? → Yes, approve and merge (recommended)". Per the D-409 reading that covers Q-T130-3 option 1; the orchestrator ruled that only the phase name changes. The t-145d PR comes to the Head Keeper as a normal merge card.
+
+**Rationale:** Option 3 is not atomic and writes a false log entry; option 2 splits the package between two tickets. T-130 phase t-130b is requeued after t-145d merges.
