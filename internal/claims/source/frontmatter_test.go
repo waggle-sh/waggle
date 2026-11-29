@@ -89,8 +89,15 @@ func TestFrontMatterHostileInputs(t *testing.T) { // F3
 		"---\n-\n---\n", "---\nk:\n-\n- \n---\n", "---\nk: [,]\n---\n", "---\nk: [\n---\n", "---", "---\r", "---\n---",
 		"---\nk: \"\\u00e9\"\n---\n", "---\n#\n---\n", "---\n\n\n---\n", "---\nk:\n  nested: 1\n---\n",
 	}
+	// Each loop iteration is counted, not timed. Every loop advances over its
+	// input, and a value is read at most a few times (key scan, value scan), so
+	// the bound is 4 steps per input byte plus 64.
 	for _, s := range seeds {
-		_, _ = ParseFrontMatter([]byte(s))
+		st := &steps{}
+		_, _ = parseFrontMatter([]byte(s), st)
+		if limit := 4*len(s) + 64; st.n > limit {
+			t.Errorf("input of %d bytes took %d loop steps, limit %d", len(s), st.n, limit)
+		}
 	}
 }
 

@@ -61,6 +61,16 @@ func (f FrontMatter) usable() bool { return f.m != nil }
 // refused reports whether key is present but its value was refused.
 func (f FrontMatter) refused(key string) bool { return f.m[key].rule != "" }
 
+// steps counts parser loop iterations so a test can bound them. A nil counter
+// counts nothing; it is passed down the parser, never shared.
+type steps struct{ n int }
+
+func (s *steps) tick() {
+	if s != nil {
+		s.n++
+	}
+}
+
 func fmErr(line int, rule string) (FrontMatter, error) {
 	return FrontMatter{}, &FrontMatterError{Line: line, Rule: rule}
 }
@@ -71,8 +81,11 @@ func fmErr(line int, rule string) (FrontMatter, error) {
 // invalid UTF-8) returns a zero FrontMatter and an error. A refused value
 // (anchor, alias, tag, block scalar, flow map, nesting, an over-long list)
 // returns the other keys, with those values refused, and the first such error.
-func ParseFrontMatter(data []byte) (FrontMatter, error) {
-	lines, rule, at := splitFrontMatter(data)
+func ParseFrontMatter(data []byte) (FrontMatter, error) { return parseFrontMatter(data, nil) }
+
+// parseFrontMatter is ParseFrontMatter with an optional loop step counter.
+func parseFrontMatter(data []byte, st *steps) (FrontMatter, error) {
+	lines, rule, at := splitFrontMatter(data, st)
 	if rule != "" {
 		return fmErr(at, rule)
 	}
@@ -85,6 +98,7 @@ func ParseFrontMatter(data []byte) (FrontMatter, error) {
 		return rule
 	}
 	for i := 0; i < len(lines); i++ {
+		st.tick()
 		ln := lines[i]
 		no := i + 2
 		if isBlankOrComment(ln) {
@@ -93,7 +107,7 @@ func ParseFrontMatter(data []byte) (FrontMatter, error) {
 		if ln[0] == ' ' || strings.HasPrefix(ln, "- ") || ln == "-" {
 			return fmErr(no, "unexpected-indent")
 		}
-		key, rest, ok := splitKey(ln)
+		key, rest, ok := splitKey(ln, st)
 		if !ok {
 			return fmErr(no, "bad-key")
 		}
@@ -108,6 +122,7 @@ func ParseFrontMatter(data []byte) (FrontMatter, error) {
 			// A block list may follow; anything else indented is nesting.
 			j := i + 1
 			for ; j < len(lines); j++ {
+				st.tick()
 				n := lines[j]
 				if isBlankOrComment(n) {
 					continue
@@ -125,7 +140,7 @@ func ParseFrontMatter(data []byte) (FrontMatter, error) {
 					v.rule = refuse(j+2, "list-too-long")
 					continue
 				}
-				s, r := scalarValue(strings.TrimPrefix(item, "-"))
+				s, r := scalarValue(strings.TrimPrefix(item, "-"), st)
 				if r != "" {
 					v.rule = refuse(j+2, r)
 					continue
@@ -136,13 +151,13 @@ func ParseFrontMatter(data []byte) (FrontMatter, error) {
 		} else {
 			switch rest[0] {
 			case '[':
-				items, r := inlineList(rest)
+				items, r := inlineList(rest, st)
 				v.isList, v.list = true, items
 				if r != "" {
 					v.rule = refuse(no, r)
 				}
 			default:
-				s, r := scalarValue(rest)
+				s, r := scalarValue(rest, st)
 				v.scalar = s
 				if r != "" {
 					v.rule = refuse(no, r)
@@ -159,12 +174,13 @@ func ParseFrontMatter(data []byte) (FrontMatter, error) {
 
 // splitFrontMatter returns the lines between the two "---" lines, or a rule
 // and the line it concerns.
-func splitFrontMatter(data []byte) (lines []string, rule string, at int) {
+func splitFrontMatter(data []byte, st *steps) (lines []string, rule string, at int) {
 	if len(data) == 0 {
 		return nil, "empty", 1
 	}
 	pos, no := 0, 0
 	for pos < len(data) {
+		st.tick()
 		no++
 		end := min(len(data), pos+MaxLineBytes+2)
 		i := bytes.IndexByte(data[pos:end], '\n')
@@ -212,8 +228,9 @@ func isBlankOrComment(s string) bool {
 
 // splitKey splits "key: value" at the first colon that ends the key. The
 // value comes back trimmed and without a trailing comment.
-func splitKey(ln string) (key, rest string, ok bool) {
+func splitKey(ln string, st *steps) (key, rest string, ok bool) {
 	for i := 0; i < len(ln); i++ {
+		st.tick()
 		c := ln[i]
 		if c == ':' && (i+1 == len(ln) || ln[i+1] == ' ') {
 			key = strings.TrimSpace(ln[:i])
@@ -232,7 +249,7 @@ func splitKey(ln string) (key, rest string, ok bool) {
 
 // scalarValue reads one plain, single quoted or double quoted scalar and
 // refuses anchors, aliases, tags, block scalars and flow maps.
-func scalarValue(s string) (string, string) {
+func scalarValue(s string, st *steps) (string, string) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return "", ""
@@ -247,7 +264,7 @@ func scalarValue(s string) (string, string) {
 	case '[':
 		return "", "nested-value"
 	case '"', '\'':
-		v, rest, ok := quoted(s)
+		v, rest, ok := quoted(s, st)
 		if !ok {
 			return "", "bad-quote"
 		}
@@ -264,10 +281,11 @@ func scalarValue(s string) (string, string) {
 
 // quoted reads the quoted scalar at the start of s and returns the text after
 // its closing quote.
-func quoted(s string) (val, rest string, ok bool) {
+func quoted(s string, st *steps) (val, rest string, ok bool) {
 	q := s[0]
 	var b strings.Builder
 	for i := 1; i < len(s); i++ {
+		st.tick()
 		c := s[i]
 		switch {
 		case q == '\'' && c == '\'':
@@ -302,10 +320,11 @@ func quoted(s string) (val, rest string, ok bool) {
 }
 
 // inlineList reads "[a, "b c"]". Nested lists and maps are refused.
-func inlineList(s string) ([]string, string) {
+func inlineList(s string, st *steps) ([]string, string) {
 	out := []string{}
 	body := strings.TrimSpace(s[1:])
 	for {
+		st.tick()
 		body = strings.TrimSpace(body)
 		if body == "" {
 			return nil, "bad-list"
@@ -323,7 +342,7 @@ func inlineList(s string) ([]string, string) {
 		case '&', '*', '!', '|', '>':
 			return nil, "anchor-alias-or-tag"
 		case '"', '\'':
-			v, rest, ok := quoted(body)
+			v, rest, ok := quoted(body, st)
 			if !ok {
 				return nil, "bad-quote"
 			}
