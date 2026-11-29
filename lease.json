@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "ticket_id": "T-132",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "internal/claims/sweep"
+  ],
+  "claimed_at": "2026-11-29T23:14:39Z",
+  "expires_at": "2026-12-02T23:14:39Z",
+  "branches": [
+    "t-132-brief",
+    "t-132",
+    "t-132b"
+  ]
+}
