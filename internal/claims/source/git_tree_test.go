@@ -102,6 +102,13 @@ func TestGitTreeReadDirAndRead(t *testing.T) { // G1
 			t.Errorf("plain.md bytes %q", got)
 		}
 	}
+	// Many reads work on the one open tree, so one long-lived batch process.
+	for i := range 300 {
+		got, err := gt.Read(byName["plain.md"])
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("read %d: %v %q", i, err, got)
+		}
+	}
 	if _, err := gt.Read(byName["big.md"]); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("big read: %v", err)
 	}
@@ -138,8 +145,21 @@ func TestOpenGitTreeHead(t *testing.T) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
+	// A fetch attempt would fail loudly against a remote that does not exist.
+	gitRun(t, dir, "remote", "add", "origin", filepath.Join(t.TempDir(), "no-such-remote"))
 	if _, err := OpenGitTree(context.Background(), dir, strings.Repeat("0", 40)); !errors.Is(err, ErrHeadMissing) {
 		t.Errorf("missing: %v", err)
+	}
+}
+
+func TestScrubbedGitEnvMatchesStore(t *testing.T) {
+	// A literal copy of the list in internal/claims/store, which is unexported.
+	want := []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH", "GIT_NAMESPACE",
+		"GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_REPLACE_REF_BASE",
+		"GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE"}
+	if !slices.Equal(scrubbedGitEnv, want) {
+		t.Fatalf("scrub list drifted: %v", scrubbedGitEnv)
 	}
 }
 
