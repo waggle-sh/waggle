@@ -133,7 +133,8 @@ var ErrFetchByOID = errors.New("claims store: server refused fetch by object id"
 var strictOID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // FetchCommit fetches the one commit oid into the private mirror, under
-// refs/waggle/claims-seen/commit/, never under refs/waggle/claims/. oid must be
+// refs/waggle/claims-seen-commit/, outside every claim key's mirror and never
+// under refs/waggle/claims/. oid must be
 // 40 lower-case hex; anything else fails before git runs.
 func (s *Store) FetchCommit(ctx context.Context, oid string) error {
 	if !strictOID.MatchString(oid) {
@@ -143,11 +144,18 @@ func (s *Store) FetchCommit(ctx context.Context, oid string) error {
 		return err
 	}
 	s.fetches.Add(1)
-	_, err := s.git(ctx, nil, nil, "fetch", "--no-tags", "--quiet", s.remote, oid+":"+seenPrefix+"commit/"+oid)
-	if err != nil && ctx.Err() == nil {
-		return fmt.Errorf("%w: %w", ErrFetchByOID, err)
+	// Fetch without a destination ref so a failure here is the server's
+	// refusal, then pin the commit locally; a local ref failure is not one.
+	if _, err := s.git(ctx, nil, nil, "fetch", "--no-tags", "--quiet", s.remote, oid); err != nil {
+		if ctx.Err() == nil {
+			return fmt.Errorf("%w: %w", ErrFetchByOID, err)
+		}
+		return err
 	}
-	return err
+	if _, err := s.git(ctx, nil, nil, "update-ref", commitSeenPrefix+oid, oid); err != nil {
+		return fmt.Errorf("claims store: mirror fetched commit: %w", err)
+	}
+	return nil
 }
 
 type item struct{ key, oid string }

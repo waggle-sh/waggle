@@ -32,8 +32,11 @@ const (
 	lsPattern   = claimPrefix + "*"
 	seenPrefix  = "refs/waggle/claims-seen/" // private mirror, never claimPrefix
 	logSeenRef  = "refs/waggle/claim-log-seen"
-	maxLsRemote = 4 << 20
-	maxRounds   = 5
+	// commitSeenPrefix mirrors FetchCommit. It is outside seenPrefix so no
+	// claim key (even "commit") can collide with it as a directory/file ref.
+	commitSeenPrefix = "refs/waggle/claims-seen-commit/"
+	maxLsRemote      = 4 << 20
+	maxRounds        = 5
 )
 
 var (
