@@ -94,6 +94,31 @@ func TestQ2Order(t *testing.T) {
 	}
 }
 
+// TestQ2NumericTail is the Q2 row for ids that are all digits.
+func TestQ2NumericTail(t *testing.T) {
+	rows := []struct {
+		a, b string
+		want int
+	}{
+		{"9", "10", -1},
+		{"10", "9", 1},
+		{"009", "9", -1}, // equal tails fall back to byte order, as for "a-009" and "a-9"
+		{"9", "009", 1},
+		{"9", "9", 0},
+		{"", "1a", -1}, // neither has a tail: byte order
+		{"1a", "", 1},
+		{"1a", "2a", -1},
+		{"9", "1a", -1}, // a numeric tail sorts before none
+		{"a-9", "a-10", -1},
+		{"a-009", "a-9", -1},
+	}
+	for _, r := range rows {
+		if got := CompareIDs(r.a, r.b); got != r.want {
+			t.Errorf("CompareIDs(%q, %q) = %d, want %d", r.a, r.b, got, r.want)
+		}
+	}
+}
+
 func TestCompareIDs(t *testing.T) {
 	order := []string{"task-4.2", "task-4.10", "task-12", "BACK-9", "BACK-10", "alpha"}
 	// task-12 and BACK-9 compare by tail: 9 before 12.
