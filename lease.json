@@ -8,10 +8,11 @@
     "cmd/waggle/claim.go",
     "cmd/waggle/claims.go",
     "cmd/waggle/claims_test.go",
-    "cmd/waggle/main.go"
+    "cmd/waggle/main.go",
+    "docs/claims.md"
   ],
-  "claimed_at": "2026-11-29T07:19:54Z",
-  "expires_at": "2026-12-02T07:19:54Z",
+  "claimed_at": "2026-11-29T16:04:02Z",
+  "expires_at": "2026-12-02T16:04:02Z",
   "branches": [
     "t-130-brief",
     "t-130",
