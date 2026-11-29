@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Waggle claims: specification
 
-**Status:** this is a spec for the claims layer being built (T-127 onward). The record and log entry rules of sections 2 and 3 are built in T-127 phase `t-127`, and the overlap, holder cap and order rules of sections 5 and 7 in phase `t-127b`. Nothing in it ships until those tickets merge, except the Level 0 convention in [examples/agents-md-claims.md](../examples/agents-md-claims.md), which needs only `gh`. Where the design is silent, this page says "not specified here; T-127 decides". The design is the approved T-124 brief (D-417).
+**Status:** this is a spec for the claims layer being built (T-127 onward). The record and log entry rules of sections 2 and 3 are built in T-127 phase `t-127`, and the overlap, holder cap and order rules of sections 5, 7 and 7b in phase `t-127b`. Nothing in it ships until those tickets merge, except the Level 0 convention in [examples/agents-md-claims.md](../examples/agents-md-claims.md), which needs only `gh`. Where the design is silent, this page says "not specified here; T-127 decides". The design is the approved T-124 brief (D-417).
 
 Backlog.md (or a GitHub issue, or a hive task) says what the work is. Waggle says who holds it now, until when, and what it touches.
 
