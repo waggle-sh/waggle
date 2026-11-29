@@ -7,9 +7,10 @@
   "directories": [
     "internal/claims/store"
   ],
-  "claimed_at": "2026-11-29T18:06:09Z",
-  "expires_at": "2026-12-02T18:06:09Z",
+  "claimed_at": "2026-11-29T18:07:35Z",
+  "expires_at": "2026-12-02T18:07:35Z",
   "branches": [
-    "t-145c"
+    "t-145c",
+    "t-145d"
   ]
 }
