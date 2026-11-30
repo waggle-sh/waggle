@@ -8235,3 +8235,22 @@
 **Keeper choice:** Option 1. The Head Keeper approved the T-142 brief (#377 at 1f50f5a) on 2026-11-28, read at 4:12 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3137), in the words "Approve the T-127, T-145 and T-142 brief PRs at their current heads? → Approve all three (recommended)". The basis is that brief approval, on the orchestrator's standing reading as in D-422; it covers Q-T142-7 option 1, and the orchestrator's ruling for D-422 and D-423 (only the phase name changes when the named phase has already merged) applies the same way here. The Head Keeper accepted this record on 2026-11-29, read at 3:10 PM Pacific Time (Orca item 11, event e3597), in the words "For #389 (T-145 records), move it to a records claim as #361 and #374 did, and accept its reviews file and WAGGLE.md rule change? → Yes, records path". The t-127c PR (#392) merged under e3597 as ef8a584.
 
 **Rationale:** The order rules are T-127's; keeping the id rule there keeps one owner for CompareIDs and keeps Candidate.ID the source's own id. The lease is two files in internal/claims and does not overlap T-130, T-142 or T-145. T-142 phase t-142b is requeued after t-127c merges.
+
+## D-425: T-130 and T-131: approve both briefs as written
+
+- **Date:** 2026-11-29
+- **Kind:** technical
+- **Tickets:** T-130, T-131
+- **Supersedes:** none
+
+**Question:** Approve the Waggle T-130 and T-131 briefs as written so agents can build them?
+
+**Options considered:**
+1. Approve both briefs as written, with their Recommended answers (Q-T130-1 to Q-T130-9 and Q-T131-1 to Q-T131-8), and mark both ready.
+2. Hold one or both briefs for changes.
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, approved by the Head Keeper on 2026-11-29, read at 9:28 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3696), in the words "Approve both as written".
+
+**Rationale:** The brief PRs merged under e3391 (#381 at fc33c22, #382 at 1caf4d8), but their Status lines still read "awaits Head Keeper approval"; this entry is the approval to build. Q-T130-3 option 1 is built as T-145 phase t-145d (D-423, #391) and Q-T131-1 option 1 as T-145 phase t-145c (D-422, #390). T-130 phase t-130 merged in #385 (6cf60ba) and phase t-130b is open in #396. T-131 waits for T-142 phases t-142b (#395, open) and t-142c (not built).

@@ -365,6 +365,9 @@ func (b backlog) readTask(e Entry, path string, cfg BacklogConfig) (parsedTask, 
 		Title: claims.CapText(title, maxTitleBytes),
 		File:  path,
 	}
+	if l, ok := fm.List("labels"); ok {
+		t.Labels = capLabels(l)
+	}
 	if refs, ok := fm.List("references"); ok {
 		for _, r := range refs {
 			if len(t.References) == maxReferences {
