@@ -231,6 +231,12 @@ func nxTask(key, src string, paths ...string) source.Task {
 	return t
 }
 
+// longIDTask is a Backlog.md task whose id is n bytes, offered under an h- key.
+func longIDTask(n int) source.Task {
+	id := strings.Repeat("x", n)
+	return source.Task{Candidate: claims.Candidate{Key: "h-" + id, Source: "backlog", ID: id}}
+}
+
 // P1
 func TestNextSelectTable(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -261,6 +267,7 @@ func TestNextSelectTable(t *testing.T) {
 		{nxTask("bl-p4", "backlog", "src/q"), ""},
 		{nxTask("ticket-20", "hive"), ""},
 		{nxTask("ticket-21", "hive", "src/x/y"), "overlap"}, // a hive task with paths is skipped like any other
+		{longIDTask(250), "bad_task"},
 	}
 	var tasks []source.Task
 	for _, r := range rows {
@@ -897,8 +904,36 @@ func TestNextExpiredClaimIsOffered(t *testing.T) {
 		t.Fatalf("offer: %d %q", exit, j.key())
 	}
 	exit, j, errb := nxJ(t, v, "--claim", "--owner", "alice", "--repo", op)
-	if exit != 0 || j.Claimed == nil || j.Claimed.Holder != "alice" {
+	if exit != 0 || j.Claimed == nil || j.Claimed.Holder != "alice" || j.Claimed.Key != "bl-back-1" {
 		t.Errorf("claim: %d %+v %q", exit, j, errb)
+	}
+	f.check12(t)
+}
+
+// G13: one task file with an over-long id must not stop next or next --claim.
+func TestNextLongIDTaskDoesNotBlock(t *testing.T) {
+	files := nxBacklog(2)
+	long := strings.Repeat("z", 250)
+	files["backlog/tasks/back-long.md"] = nxBL(long, "Long")
+	f := nxFixture(t, files)
+	v := nxVerb(nil)
+	op := f.clone(t)
+	exit, j, _ := nxJ(t, v, "--repo", op)
+	if exit != 0 || j.key() != "bl-back-1" {
+		t.Fatalf("offer: %d %q", exit, j.key())
+	}
+	exit, j, errb := nxJ(t, v, "--claim", "--owner", "alice", "--repo", op)
+	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-1" {
+		t.Fatalf("claim: %d %+v %q", exit, j, errb)
+	}
+	bad := 0
+	for _, s := range j.Skipped {
+		if s.Reason == "bad_task" {
+			bad++
+		}
+	}
+	if bad != 1 || strings.Contains(errb, long) {
+		t.Errorf("bad_task skips %d, stderr %q", bad, errb)
 	}
 	f.check12(t)
 }
