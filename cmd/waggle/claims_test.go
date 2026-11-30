@@ -1206,10 +1206,9 @@ func TestClaimsEnvironmentTypedErrors(t *testing.T) {
 	clIsolate(t)
 	notRepo := t.TempDir()
 	exit, _, errb := clRun(runClaim, "BACK-1", "--owner", "alice", "--repo", notRepo)
-	if exit != 3 || !strings.Contains(errb, "not a git repository") {
+	if exit != 3 || !strings.Contains(errb, "is not a git repository") || !strings.Contains(errb, notRepo) {
 		t.Errorf("not a repo: %d %q", exit, errb)
 	}
-	clLeak(t, "not a repo", errb, notRepo)
 	repo := clClone(t, clRemote(t))
 	cfg := filepath.Join(repo, ".waggle", "control")
 	if err := os.MkdirAll(cfg, 0o755); err != nil {
@@ -1219,7 +1218,8 @@ func TestClaimsEnvironmentTypedErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	exit, _, errb = clRun(runClaims, "--repo", repo)
-	if exit != 3 || !strings.Contains(errb, "no remote named") || strings.Contains(errb, "git or remote failure") {
+	if exit != 3 || !strings.Contains(errb, `remote "upstream" does not exist`) || !strings.Contains(errb, "git remote add upstream <url>") ||
+		strings.Contains(errb, "empty string") || strings.Contains(errb, "git or remote failure") {
 		t.Errorf("missing remote: %d %q", exit, errb)
 	}
 	clLeak(t, "missing remote", errb, repo)

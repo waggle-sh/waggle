@@ -109,9 +109,9 @@ func asClaimError(err error) *claimError {
 	case errors.As(err, &ce):
 		return ce
 	case errors.As(err, &nr):
-		return cerr("environment", 3, "not a git repository; run it inside your repo or pass --repo <dir>")
+		return cerr("environment", 3, "%s", nr.Error())
 	case errors.As(err, &mr):
-		return cerr("environment", 3, "no remote named in forge.remote; add it with git remote add <name> <url> or set forge.remote to an empty string")
+		return cerr("environment", 3, "remote %q does not exist; add it with git remote add %s <url> or set forge.remote to a remote that exists", mr.Name, mr.Name)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return cerr("interrupted", 1, "interrupted; nothing was written")
 	case errors.As(err, &he):
