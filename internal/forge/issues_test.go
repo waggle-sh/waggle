@@ -117,14 +117,72 @@ func TestOpenIssuesPageCapAfterStepDown(t *testing.T) { // L2 variant
 	if err != nil || !got.Truncated || len(got.Issues) != 250 {
 		t.Fatalf("err %v truncated %v issues %d", err, got.Truncated, len(got.Issues))
 	}
-	if len(*paths) != 11 || (*paths)[0] != issuesPath {
+	// With the step-up, size 100 is asked again at offsets 100 and 200 and fails
+	// again, so those two retries join the 11 requests of the read without it.
+	const base = "/repos/o/r/issues?state=open&sort=created&direction=asc&per_page="
+	var want []string
+	for _, r := range []struct{ per, from, to int }{{100, 1, 1}, {25, 1, 4}, {100, 2, 2}, {25, 5, 8}, {100, 3, 3}, {25, 9, 10}} {
+		for p := r.from; p <= r.to; p++ {
+			want = append(want, base+strconv.Itoa(r.per)+"&page="+strconv.Itoa(p))
+		}
+	}
+	if fmt.Sprint(*paths) != fmt.Sprint(want) || (*paths)[0] != issuesPath {
 		t.Fatalf("requests %d: %v", len(*paths), *paths)
 	}
-	for i, p := range (*paths)[1:] {
-		want := "/repos/o/r/issues?state=open&sort=created&direction=asc&per_page=25&page=" + strconv.Itoa(i+1)
-		if p != want {
-			t.Errorf("request %d is %s, want %s", i+1, p, want)
+}
+
+// oversizeFirst serves total issues, but a page that holds issue 1 is over the
+// response cap at any per_page above 25.
+func oversizeFirst(total int) func(per, page int) (int, string) {
+	big := `[{"number":1,"title":"` + strings.Repeat("x", maxBody) + `"}]`
+	return func(per, page int) (int, string) {
+		if page == 1 && per > 25 {
+			return 200, big
 		}
+		first := (page-1)*per + 1
+		return 200, items(first, max(0, min(per, total-first+1)), nil)
+	}
+}
+
+func TestOpenIssuesStepUpRecovery(t *testing.T) { // S1
+	l, paths, _ := issueServer(t, oversizeFirst(2000))
+	got, err := l.OpenIssues(context.Background())
+	if err != nil || !got.Truncated || len(got.Issues) != 700 || len(*paths) != 11 {
+		t.Fatalf("err %v truncated %v issues %d requests %d", err, got.Truncated, len(got.Issues), len(*paths))
+	}
+	const base = "/repos/o/r/issues?state=open&sort=created&direction=asc&per_page="
+	for i, w := range []string{"100&page=1", "25&page=1", "25&page=2", "25&page=3", "25&page=4", "100&page=2"} {
+		if (*paths)[i] != base+w {
+			t.Errorf("request %d is %s, want %s", i, (*paths)[i], base+w)
+		}
+	}
+}
+
+func TestOpenIssuesStepUpShortFinish(t *testing.T) { // S2
+	l, _, _ := issueServer(t, oversizeFirst(130))
+	got, err := l.OpenIssues(context.Background())
+	if err != nil || got.Truncated || len(got.Issues) != 130 {
+		t.Errorf("err %v truncated %v issues %d", err, got.Truncated, len(got.Issues))
+	}
+}
+
+func TestOpenIssuesRequestBound(t *testing.T) { // S3
+	big := `[{"number":1,"title":"` + strings.Repeat("x", maxBody) + `"}]`
+	l, paths, _ := issueServer(t, func(per, page int) (int, string) {
+		if per > 1 {
+			return 200, big
+		}
+		return 200, items(page, 1, nil)
+	})
+	got, err := l.OpenIssues(context.Background())
+	if err != nil && !strings.Contains(err.Error(), "size cap") {
+		t.Errorf("error %v", err)
+	}
+	if err == nil && !got.Truncated {
+		t.Errorf("neither error nor truncated: %d issues", len(got.Issues))
+	}
+	if len(*paths) > 40 {
+		t.Errorf("%d requests, want at most 40", len(*paths))
 	}
 }
 
