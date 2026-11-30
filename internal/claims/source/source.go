@@ -56,6 +56,9 @@ type Task struct {
 	File       string
 	Number     int
 	References []string
+	// Labels are Backlog.md labels or issue label names: at most MaxLabels,
+	// each at most MaxLabelBytes bytes.
+	Labels []string
 }
 
 // Skip is a malformed thing that was left out. Ref is a repo path or #<n>.
