@@ -315,10 +315,8 @@ func runNext(args []string, stdout, stderr io.Writer, getenv func(string) string
 		warns = append(warns, fmt.Sprintf("%d items were skipped by the sources", len(got.Skipped)))
 	}
 	offered, skips := selectNext(got.Tasks, v.Snap, v.Held, opts)
-	out := nextJSON{Version: jsonVersion, Command: "next", OK: true, Tried: []tryRecord{}, Skipped: skips, Truncated: len(skips) > maxNextReport}
-	if out.Truncated {
-		out.Skipped = skips[:maxNextReport]
-	}
+	out := nextJSON{Version: jsonVersion, Command: "next", OK: true, Tried: []tryRecord{}, Skipped: []nextSkip{}, SourceSkips: []nextSourceSkipJSON{}, Truncated: len(skips) > maxNextReport}
+	out.Skipped = append(out.Skipped, skips[:min(len(skips), maxNextReport)]...)
 	for _, k := range got.Skipped[:min(len(got.Skipped), maxNextReport)] {
 		out.SourceSkips = append(out.SourceSkips, nextSourceSkipJSON{k.Source, k.Ref, k.Reason})
 	}
@@ -338,13 +336,14 @@ func runNext(args []string, stdout, stderr io.Writer, getenv func(string) string
 		r, tried, terr := claimTries(offered, func(t source.Task) error {
 			res, err := claimTask(ctx, env, claims.Task{Source: t.Source, ID: t.ID, Key: t.Key}, claimInput{Paths: t.Paths, Lead: *lead, Title: t.Title})
 			won = res
+			warns = append(warns, res.Warnings...) // every try's warnings, not only the last
 			return err
 		})
 		out.Tried = append(out.Tried, tried...)
-		warns = append(warns, won.Warnings...)
 		chosen, failure = nil, terr
 		switch {
 		case terr != nil:
+			// claimTries appends the failed try to tried before it returns an error.
 			return nextFail(o, out, warns, tried[len(tried)-1].Key, terr)
 		case r == nil:
 			failure = cerr("nothing_to_claim", 4, "nothing to claim: %d tried, none won", len(tried))

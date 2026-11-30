@@ -161,7 +161,7 @@ Commands:
   dispatch  Claim a ticket, run a worker in a worktree, check its changes against the claim (waggle dispatch <ticket> --help)
   claim     Claim a task or key: waggle claim <task|key> --dirs <a,b> --gate light|full for a ticket, --paths <a,b> for a key [--json]
   claims    List held claims and directory leases, or check one: waggle claims [--mine] [--check <key>] [--json]
-  next      Print the top task nobody holds, from Backlog.md and GitHub issues; --claim claims it, trying the next on a lost race: waggle next [--claim] [--source s] [--json]
+  next      Print the top task nobody holds, from Backlog.md, GitHub issues and Waggle task files; --claim claims it, trying the next on a lost race: waggle next [--claim] [--source s] [--json]
   scope     Set the paths of your claim on a key, or clear them: waggle scope <key> --paths <a,b> [--json]
   renew     Renew every claim you hold in one push: waggle renew --mine [--ttl <duration>] [--json]
   release   Give back your claim for a <task|key> once its branch has merged [--json]
