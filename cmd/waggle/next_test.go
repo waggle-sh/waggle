@@ -914,7 +914,9 @@ func TestNextExpiredClaimIsOffered(t *testing.T) {
 func TestNextLongIDTaskDoesNotBlock(t *testing.T) {
 	files := nxBacklog(2)
 	long := strings.Repeat("z", 250)
-	files["backlog/tasks/back-long.md"] = nxBL(long, "Long")
+	// High priority makes the long-id task the first candidate, so without the
+	// bad_task check the claim try fails as usage and next exits 2.
+	files["backlog/tasks/back-long.md"] = nxBL(long, "Long", "priority: high")
 	f := nxFixture(t, files)
 	v := nxVerb(nil)
 	op := f.clone(t)
@@ -922,9 +924,16 @@ func TestNextLongIDTaskDoesNotBlock(t *testing.T) {
 	if exit != 0 || j.key() != "bl-back-1" {
 		t.Fatalf("offer: %d %q", exit, j.key())
 	}
-	exit, j, errb := nxJ(t, v, "--claim", "--owner", "alice", "--repo", op)
+	exit, out, errb := clRun(v, "--json", "--claim", "--owner", "alice", "--repo", op)
+	j = nxOut{}
+	if err := json.Unmarshal([]byte(out), &j); err != nil {
+		t.Fatalf("%v: %q", err, out)
+	}
 	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-1" {
 		t.Fatalf("claim: %d %+v %q", exit, j, errb)
+	}
+	if strings.Contains(out, long) {
+		t.Errorf("stdout carries the raw id: %q", out)
 	}
 	bad := 0
 	for _, s := range j.Skipped {
