@@ -50,7 +50,7 @@ var mirrorFor = func(ctx context.Context, repo, remote string) mirrorApplier {
 	return m
 }
 
-const mirrorTimeout = 20 * time.Second
+var mirrorTimeout = 20 * time.Second
 
 // openMirror builds the writer of a github.com remote. No config file is needed.
 // A remote that is not github.com gives nil and no warning; missing auth gives

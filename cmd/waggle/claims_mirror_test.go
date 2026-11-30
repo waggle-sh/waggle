@@ -285,6 +285,52 @@ func TestHookCannotFail(t *testing.T) {
 	}
 }
 
+// C2: a mirror that blocks until its deadline cannot hold up or change a claim.
+func TestHookBlockingMirror(t *testing.T) {
+	clIsolate(t)
+	const short = 200 * time.Millisecond
+	old := mirrorTimeout
+	mirrorTimeout = short
+	t.Cleanup(func() { mirrorTimeout = old })
+
+	useMirror(t, nil)
+	remote0 := clRemote(t)
+	e0, o0, b0 := clRun(runClaim, "BACK-1", "--owner", "alice", "--repo", clClone(t, remote0))
+	r0 := clGit(t, remote0, "", "show", "refs/waggle/claims/bl-back-1:claim.json")
+
+	block := &blockingMirror{}
+	oldFor := mirrorFor
+	mirrorFor = func(context.Context, string, string) mirrorApplier { return block }
+	t.Cleanup(func() { mirrorFor = oldFor })
+
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	start := time.Now()
+	e1, o1, b1 := clRun(runClaim, "BACK-1", "--owner", "alice", "--repo", repo)
+	took := time.Since(start)
+	r1 := clGit(t, remote, "", "show", "refs/waggle/claims/bl-back-1:claim.json")
+
+	if !block.blocked || !block.released {
+		t.Fatalf("mirror blocked %v, released by its deadline %v", block.blocked, block.released)
+	}
+	if e0 != 0 || e1 != e0 || o1 != o0 || b1 != b0 || r1 != r0 {
+		t.Fatalf("a blocking mirror changed the claim: exit %d/%d out %q/%q err %q/%q record %q/%q", e0, e1, o0, o1, b0, b1, r0, r1)
+	}
+	if took > 10*short {
+		t.Fatalf("claim took %v with a %v mirror deadline", took, short)
+	}
+}
+
+// blockingMirror waits for its context to end, as a hung GitHub call would.
+type blockingMirror struct{ blocked, released bool }
+
+func (b *blockingMirror) Apply(ctx context.Context, _ mirror.Event) mirror.Result {
+	b.blocked = true
+	<-ctx.Done()
+	b.released = true
+	return mirror.Result{}
+}
+
 // C3: off github.com there is no mirror, no output and no GitHub call.
 func TestNoMirrorOffGitHub(t *testing.T) {
 	clIsolate(t)
