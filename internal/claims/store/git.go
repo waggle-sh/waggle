@@ -32,8 +32,11 @@ const (
 	lsPattern   = claimPrefix + "*"
 	seenPrefix  = "refs/waggle/claims-seen/" // private mirror, never claimPrefix
 	logSeenRef  = "refs/waggle/claim-log-seen"
-	maxLsRemote = 4 << 20
-	maxRounds   = 5
+	// commitSeenPrefix mirrors FetchCommit. It is outside seenPrefix so no
+	// claim key (even "commit") can collide with it as a directory/file ref.
+	commitSeenPrefix = "refs/waggle/claims-seen-commit/"
+	maxLsRemote      = 4 << 20
+	maxRounds        = 5
 )
 
 var (
@@ -202,7 +205,8 @@ func (s *Store) pushWrites(ctx context.Context, ws []refWrite) ([]byte, error) {
 type lsResult struct {
 	Refs   map[string]string // key to oid, new-kind claims only
 	LogOID string
-	Hive   int // ticket-<n> refs seen and skipped
+	Hive   int    // ticket-<n> refs seen and skipped
+	Head   string // remote HEAD oid when asked for and well formed, else ""
 }
 
 // parseLsRemote reads "<oid>\t<ref>" lines. Lines that are not a flat claim
@@ -219,7 +223,11 @@ func parseLsRemote(out []byte) (lsResult, error) {
 			continue
 		}
 		oid, ref := f[0], f[1]
-		if ref == LogRef {
+		if ref == "HEAD" {
+			if len(oid) == 40 {
+				res.Head = oid
+			}
+		} else if ref == LogRef {
 			res.LogOID = oid
 		} else if key, ok := claims.KeyFromRef(ref); ok {
 			res.Refs[key] = oid
