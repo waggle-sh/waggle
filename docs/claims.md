@@ -173,12 +173,15 @@ Failure modes: clock skew (grace and the read-side cap); a zombie holder after a
 **The CLI (T-130).** These verbs read no `claims:` block. A key comes first, so `waggle claim BACK-260 --paths src/export`; an argument that is not a key (`T-<n>`, bare digits, anything starting with `-`) still goes to the hive `claim` and `release`.
 
 - `waggle claim <key> [--paths a,b] [--lead <name>] [--workers w1,w2] [--title <text>] [--branch <name>] [--ttl <duration>] [--owner <login>] [--max-per-holder <n>] [--repo <dir>] [--json]` claims a key nobody holds, then runs the overlap check of section 5.
+- `waggle scope <key> --paths a,b [--owner <login>] [--repo <dir>] [--json]` sets the paths of your live claim on a key, and `--paths ""` clears them. It refuses before writing when the new paths lose an overlap, and after the write it runs the check of section 5 and, on a loss, writes the previous record back and keeps the claim. A claim in grace or already lost is refused with the message that renew comes first.
+- `waggle renew --mine [--ttl <duration>] [--owner <login>] [--repo <dir>] [--json]` renews every live or grace claim you hold in one push, then runs the overlap check on the renewed claims and backs off a loser. A claim that moved or is gone is printed with its key and the cause, a claim past grace is reported `expired` and not renewed, and either makes the exit 4. A bare `renew` is a usage error.
 - `waggle release <key> [--merged] [--owner <login>] [--repo <dir>] [--json]` gives the claim back.
 - `waggle claims [--mine] [--check <key>] [--owner <login>] [--repo <dir>] [--json]` lists claims, hive leases and unreadable refs; `--check` is the "do I still hold this" test of section 3.
 - A key is typed as the source shows it: `BACK-260`, `#123`, `gh-123`, or a `bl-` key. A Backlog.md id is two or more letters, a dash and digits. An `h-` key needs the id, so type the id.
 - The holder is `--owner`, else `keeper_id` in `.waggle/control/local.yaml`. The remote is `forge.remote` when the config names one, else `origin`.
 - Exit codes: 0 done, 1 interrupted, 2 usage, 3 environment, 4 refused. Error codes: `already_claimed`, `overlap`, `holder_cap`, `lost`, `not_holder`, `expired`, `bad_ref`, `invalid_key`, `usage`, `environment`, `interrupted`.
-- `scope`, `renew --mine` and takeover are not in this build.
+- `claim` takes over a key whose claim is past expiry and grace: a child commit of the old claim and a `taken-over` entry in the log. In grace or live, the claim is `already_claimed`.
+- A hash-shaped argument (`#<digits>`, `gh-<digits>`) is refused with `invalid_key` unless it is a GitHub issue number (1 to 9 digits, no leading zero), and so is a hand-typed `bl-` or `h-` key that is not a valid key as listed.
 
 **Planned, built by T-132:** the settings below are not read by any released binary. `claims.max_per_holder` is planned and not read: today the cap is `--max-per-holder` (default 5) and lease length is `--ttl`.
 
