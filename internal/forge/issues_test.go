@@ -105,6 +105,29 @@ func TestOpenIssuesBodyCap(t *testing.T) { // L2
 	}
 }
 
+func TestOpenIssuesPageCapAfterStepDown(t *testing.T) { // L2 variant
+	big := `[{"number":1,"title":"` + strings.Repeat("x", maxBody) + `"}]`
+	l, paths, _ := issueServer(t, func(per, page int) (int, string) {
+		if per == 100 {
+			return 200, big
+		}
+		return 200, items((page-1)*per+1, per, nil)
+	})
+	got, err := l.OpenIssues(context.Background())
+	if err != nil || !got.Truncated || len(got.Issues) != 250 {
+		t.Fatalf("err %v truncated %v issues %d", err, got.Truncated, len(got.Issues))
+	}
+	if len(*paths) != 11 || (*paths)[0] != issuesPath {
+		t.Fatalf("requests %d: %v", len(*paths), *paths)
+	}
+	for i, p := range (*paths)[1:] {
+		want := "/repos/o/r/issues?state=open&sort=created&direction=asc&per_page=25&page=" + strconv.Itoa(i+1)
+		if p != want {
+			t.Errorf("request %d is %s, want %s", i+1, p, want)
+		}
+	}
+}
+
 func TestOpenIssuesPageNumberAfterStepDown(t *testing.T) {
 	big := `[{"number":1,"title":"` + strings.Repeat("x", maxBody) + `"}]`
 	l, paths, _ := issueServer(t, func(per, page int) (int, string) {

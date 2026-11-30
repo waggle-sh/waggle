@@ -70,7 +70,8 @@ type rawIssue struct {
 func (g *github) OpenIssues(ctx context.Context) (IssueList, error) {
 	var out IssueList
 	step, consumed := 0, 0
-	for consumed < issuePageSize*issueMaxPages {
+	// pages counts pages that returned; a retry after an oversize page does not.
+	for pages := 0; pages < issueMaxPages; {
 		per := issuePageSizes[step]
 		// consumed is a multiple of every size, so the page is whole.
 		path := g.repoAPI + "/issues?state=open&sort=created&direction=asc&per_page=" +
@@ -98,6 +99,7 @@ func (g *github) OpenIssues(ctx context.Context) (IssueList, error) {
 			}
 		}
 		consumed += len(items)
+		pages++
 		if len(items) < per {
 			return out, nil
 		}
