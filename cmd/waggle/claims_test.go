@@ -1209,6 +1209,15 @@ func TestClaimsEnvironmentTypedErrors(t *testing.T) {
 	if exit != 3 || !strings.Contains(errb, "is not a git repository") || !strings.Contains(errb, notRepo) {
 		t.Errorf("not a repo: %d %q", exit, errb)
 	}
+	// The message is notRepoError's own text: the passed dir twice and nothing
+	// else, so no other path, no "://" and no "@" can ride along.
+	wantMsg := notRepo + " is not a git repository (run it inside your repo or pass --repo " + notRepo + ")"
+	if want := "waggle claim: " + wantMsg + "\n"; errb != want {
+		t.Errorf("not a repo message:\n got %q\nwant %q", errb, want)
+	}
+	if strings.Count(errb, notRepo) != 2 || strings.Contains(errb, "://") || strings.Contains(errb, "@") {
+		t.Errorf("not a repo message holds more than the passed dir: %q", errb)
+	}
 	repo := clClone(t, clRemote(t))
 	cfg := filepath.Join(repo, ".waggle", "control")
 	if err := os.MkdirAll(cfg, 0o755); err != nil {
