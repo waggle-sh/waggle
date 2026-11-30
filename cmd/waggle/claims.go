@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,6 +60,21 @@ func claimsRoute(args []string) ([]string, bool) {
 	return nil, false
 }
 
+// typedTask is claims.ParseTyped for the CLI. A hash-shaped argument (#<digits>,
+// gh-<digits>) must read as GitHub, and a hand-typed bl- or h- key must read as
+// a key; anything else would quietly become a Backlog.md id such as "#007".
+func typedTask(a string) (claims.Task, error) {
+	t, err := claims.ParseTyped(a)
+	if err != nil {
+		return t, err
+	}
+	typed := (strings.HasPrefix(a, "bl-") || strings.HasPrefix(a, "h-")) && t.ID != ""
+	if typed || (claimShapeHash.MatchString(a) && t.Source != claims.SourceGitHub) {
+		return t, cerr("invalid_key", 2, "not a valid key: type #<issue number>, gh-<number> or a bl- or h- key exactly as listed")
+	}
+	return t, nil
+}
+
 // claimError is a failure of the new layer with its own code and exit.
 type claimError struct {
 	code string
@@ -87,9 +103,15 @@ func asClaimError(err error) *claimError {
 	var he *store.HeldError
 	var re *claims.RecordError
 	var de *dispatch.Error
+	var nr *notRepoError
+	var mr *dispatch.MissingRemoteError
 	switch {
 	case errors.As(err, &ce):
 		return ce
+	case errors.As(err, &nr):
+		return cerr("environment", 3, "not a git repository; run it inside your repo or pass --repo <dir>")
+	case errors.As(err, &mr):
+		return cerr("environment", 3, "no remote named in forge.remote; add it with git remote add <name> <url> or set forge.remote to an empty string")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return cerr("interrupted", 1, "interrupted; nothing was written")
 	case errors.As(err, &he):
@@ -315,14 +337,18 @@ func claimOnce(ctx context.Context, env *claimEnv, task claims.Task, in claimInp
 	if isBad(v.Snap, task.Key) {
 		return claimResult{}, cerr("bad_ref", 4, "%s: the ref holds an unreadable claim", task.Key)
 	}
+	var lapsed *store.Claim // a claim past expiry and grace, taken over below
 	if c, ok := findClaim(v.Snap, task.Key); ok {
 		switch {
-		case !c.Record.StateAt(now).Held():
-			return claimResult{}, cerr("expired", 4, "%s: the claim is past expiry and grace; takeover is not in this build", task.Key)
+		case c.Record.CanTakeOver(now):
+			lapsed = &c
 		case !sameHolder(c.Record.Holder, env.Holder):
 			return claimResult{}, cerr("already_claimed", 4, "%s", heldMessage(c))
+		default:
+			res := claimResult{Claim: c, Outcome: "already_held"}
+			env.record(c, &res.Warnings)
+			return res, nil
 		}
-		return claimResult{Claim: c, Outcome: "already_held"}, nil
 	}
 	if err := claims.CheckHolderCap(v.Recs, env.Holder, task.Key, now, env.Max); err != nil {
 		return claimResult{}, err
@@ -347,14 +373,19 @@ func claimOnce(ctx context.Context, env *claimEnv, task claims.Task, in claimInp
 	if err := overlapError(claims.Overlaps(me, v.Held)); err != nil {
 		return claimResult{}, err
 	}
-	c, err := env.Store.Create(ctx, rec)
+	write, outcome := env.Store.Create, "claimed"
+	if lapsed != nil {
+		write = func(ctx context.Context, rec claims.Record) (store.Claim, error) {
+			return env.Store.Takeover(ctx, *lapsed, rec)
+		}
+		outcome = "taken_over"
+	}
+	c, err := write(ctx, rec)
 	if err != nil {
 		return claimResult{}, err
 	}
-	res := claimResult{Claim: c, Outcome: "claimed"}
-	if err := env.remember(c.Key, c.OID); err != nil {
-		res.Warnings = append(res.Warnings, "could not record the claim oid; run waggle claims --check")
-	}
+	res := claimResult{Claim: c, Outcome: outcome}
+	env.record(c, &res.Warnings)
 	if afterWrite != nil {
 		afterWrite()
 	}
@@ -564,7 +595,7 @@ func runClaimKey(args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		in.Workers, err = splitList("workers", *workers, claims.MaxWorkers)
 	}
-	task, terr := claims.ParseTyped(key)
+	task, terr := typedTask(key)
 	if err == nil && terr != nil {
 		err = terr
 	}
@@ -623,7 +654,7 @@ func runReleaseKey(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	o := taskOut{"release", *f.asJSON, stdout, stderr}
-	task, err := claims.ParseTyped(args[0])
+	task, err := typedTask(args[0])
 	if err == nil && f.fs.NArg() > 0 {
 		err = usageError("usage: waggle release <key> [--merged]; the key comes first and there is only one")
 	}
@@ -710,7 +741,7 @@ func runClaims(args []string, stdout, stderr io.Writer) int {
 	case f.isSet("check") && *check == "":
 		err = usageError("--check needs a key")
 	case *check != "":
-		if task, err = claims.ParseTyped(*check); err == nil {
+		if task, err = typedTask(*check); err == nil {
 			_, err = taskRecordID(task)
 		}
 	}
@@ -770,5 +801,266 @@ func runClaims(args []string, stdout, stderr io.Writer) int {
 	if len(out.Claims)+len(out.Hive)+len(out.Bad) == 0 {
 		fmt.Fprintln(stdout, "no claims")
 	}
+	return 0
+}
+
+const (
+	recordWarn   = "could not record the claim oid; run waggle claims --check"
+	scopeLostMsg = "%s: the claim is lost or in grace; run waggle renew --mine first"
+)
+
+// record notes the oid of this clone's own write, warning once when it cannot.
+func (e *claimEnv) record(c store.Claim, ws *[]string) {
+	if e.remember(c.Key, c.OID) != nil && !slices.Contains(*ws, recordWarn) {
+		*ws = append(*ws, recordWarn)
+	}
+}
+
+// scopeOnce sets the paths of the caller's claim on key. A scope that loses an
+// overlap after the write is reverted to the previous record and the claim stays.
+func scopeOnce(ctx context.Context, env *claimEnv, key string, paths []string) (claimResult, error) {
+	if claims.IsHiveKey(key) {
+		return claimResult{}, cerr("invalid_key", 2, "hive tickets are scoped with their lease, not here")
+	}
+	if err := env.requireHolder(); err != nil {
+		return claimResult{}, err
+	}
+	v, err := env.view(ctx)
+	if err != nil {
+		return claimResult{}, err
+	}
+	now := env.Now()
+	prev, ok := findClaim(v.Snap, key)
+	switch {
+	case isBad(v.Snap, key):
+		return claimResult{}, cerr("bad_ref", 4, "%s: the ref holds an unreadable claim", key)
+	case !ok, !sameHolder(prev.Record.Holder, env.Holder):
+		return claimResult{}, cerr("not_holder", 4, "%s: not held by you", key)
+	case prev.Record.StateAt(now) != claims.StateLive:
+		return claimResult{}, cerr("lost", 4, scopeLostMsg, key)
+	}
+	rec, err := claims.Scoped(prev.Record, paths, now)
+	if err != nil {
+		return claimResult{}, err
+	}
+	rec.Holder = prev.Record.Holder // never the caller's spelling
+	me := claims.ClaimOf(rec)
+	if err := overlapError(claims.Overlaps(me, v.Held)); err != nil {
+		return claimResult{}, err
+	}
+	c, err := env.Store.Update(ctx, prev, rec)
+	if errors.Is(err, store.ErrLost) {
+		err = cerr("lost", 4, scopeLostMsg, key)
+	}
+	if err != nil {
+		return claimResult{}, err
+	}
+	res := claimResult{Claim: c, Outcome: "scoped"}
+	env.record(c, &res.Warnings)
+	if afterWrite != nil {
+		afterWrite()
+	}
+	v2, err := env.view(ctx)
+	if err != nil {
+		return res, cerr("environment", 3, "scope of %s was written (%s) but the overlap re-check failed; run waggle claims --check %s", key, c.OID[:12], key)
+	}
+	cs := claims.Overlaps(me, v2.Held)
+	if !claims.Loses(cs) {
+		return res, nil
+	}
+	if back, err := env.Store.Update(ctx, c, prev.Record); err != nil {
+		res.Warnings = append(res.Warnings, "the scope revert failed; run waggle claims --check")
+	} else {
+		res.Claim = back
+		env.record(back, &res.Warnings)
+	}
+	return res, overlapError(cs)
+}
+
+// renewProblem is a claim a renewal did not leave renewed.
+type renewProblem struct {
+	Key   string `json:"key"`
+	Cause string `json:"cause"` // moved, gone, expired or overlap
+}
+
+type renewResult struct {
+	Renewed  []store.Claim
+	Problems []renewProblem
+	Warnings []string
+}
+
+// renewOnce renews every live or grace claim the caller holds in one push, then
+// re-lists once and backs off any renewed claim with paths that now loses an
+// overlap. A claim past grace is reported expired, not renewed.
+func renewOnce(ctx context.Context, env *claimEnv, ttl time.Duration) (renewResult, error) {
+	var res renewResult
+	if err := env.requireHolder(); err != nil {
+		return res, err
+	}
+	v, err := env.view(ctx)
+	if err != nil {
+		return res, err
+	}
+	var mine []store.Claim
+	for _, c := range v.Snap.Claims {
+		switch {
+		case !sameHolder(c.Record.Holder, env.Holder):
+		case c.Record.StateAt(env.Now()).Held():
+			mine = append(mine, c)
+		default:
+			res.Problems = append(res.Problems, renewProblem{c.Key, "expired"})
+		}
+	}
+	if len(mine) == 0 {
+		return res, nil
+	}
+	rn, err := env.Store.RenewMany(ctx, env.Holder, ttl, mine)
+	for _, l := range rn.Lost {
+		res.Problems = append(res.Problems, renewProblem{l.Key, l.Cause})
+	}
+	if err != nil {
+		return res, err
+	}
+	for _, c := range rn.Renewed {
+		env.record(c, &res.Warnings)
+	}
+	if afterWrite != nil {
+		afterWrite()
+	}
+	v2, err := env.view(ctx)
+	if err != nil {
+		return res, cerr("environment", 3, "claims were renewed but the overlap re-check failed; run waggle claims --check <key>")
+	}
+	for _, c := range rn.Renewed {
+		if len(c.Record.Paths) == 0 || !claims.Loses(claims.Overlaps(claims.ClaimOf(c.Record), v2.Held)) {
+			res.Renewed = append(res.Renewed, c)
+			continue
+		}
+		if env.Store.Release(ctx, c, env.Holder, claims.ReasonBackedOff) != nil {
+			res.Warnings = append(res.Warnings, "the back-off release failed; run waggle claims --check")
+		} else {
+			env.forget(c.Key)
+		}
+		res.Problems = append(res.Problems, renewProblem{c.Key, "overlap"})
+	}
+	return res, nil
+}
+
+type renewJSON struct {
+	Version  int            `json:"version"`
+	Command  string         `json:"command"`
+	OK       bool           `json:"ok"`
+	Renewed  []claimRowJSON `json:"renewed"`
+	Problems []renewProblem `json:"problems"`
+	Warnings []string       `json:"warnings"`
+	Error    *taskErrorJSON `json:"error,omitempty"`
+}
+
+// runRenew implements `waggle renew --mine`.
+func runRenew(args []string, stdout, stderr io.Writer) int {
+	f := newClaimFlags("renew", "waggle renew --mine [--ttl <duration>] [--owner <login>] [--repo <dir>] [--json]", stderr)
+	mine, ttl := f.fs.Bool("mine", false, "renew every claim you hold, in one push"), f.fs.Duration("ttl", 0, "new lifetime; default 2h, at most 24h")
+	if code, ok := f.parse(args); !ok {
+		return code
+	}
+	o := taskOut{"renew", *f.asJSON, stdout, stderr}
+	var err error
+	switch {
+	case f.fs.NArg() > 0:
+		err = usageError("usage: waggle renew --mine; renew takes no argument")
+	case !*mine:
+		err = usageError("renew needs --mine: waggle renew --mine renews every claim you hold")
+	case f.isSet("ttl") && *ttl <= 0:
+		err = usageError("ttl %s: must be a duration of at least 1 minute", *ttl)
+	}
+	if err != nil {
+		return failClaims(o, "", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
+	defer stop()
+	env, err := openEnv(ctx, *f.repo, *f.owner, 0)
+	if err != nil {
+		return failClaims(o, "", err)
+	}
+	res, err := renewOnce(ctx, env, *ttl)
+	o.warn(res.Warnings)
+	if err != nil {
+		return failClaims(o, "", err)
+	}
+	exit, rows := 0, []claimRowJSON{}
+	for _, c := range res.Renewed {
+		rows = append(rows, rowOf(c, env.Now()))
+	}
+	out := renewJSON{jsonVersion, "renew", true, rows, append([]renewProblem{}, res.Problems...), nonNil(res.Warnings), nil}
+	if len(res.Problems) > 0 {
+		code := map[string]string{"expired": "expired", "overlap": "overlap"}[res.Problems[0].Cause]
+		exit, out.OK, out.Error = 4, false, &taskErrorJSON{cmp.Or(code, "lost"), 4, "some claims were not renewed"}
+	}
+	if *f.asJSON {
+		o.json(out)
+		return exit
+	}
+	for _, c := range res.Renewed {
+		fmt.Fprintln(stdout, claimRowLine("renewed", c))
+	}
+	for _, p := range res.Problems {
+		fmt.Fprintf(stderr, "waggle renew: %s: %s\n", clean(p.Key), p.Cause)
+	}
+	if len(rows)+len(res.Problems) == 0 {
+		fmt.Fprintln(stdout, "no claims held")
+	}
+	return exit
+}
+
+// runScope implements `waggle scope <key> --paths a,b`; the key comes first.
+func runScope(args []string, stdout, stderr io.Writer) int {
+	f := newClaimFlags("scope", "waggle scope <key> --paths a,b [--owner <login>] [--repo <dir>] [--json]  (the key comes first; --paths \"\" clears the scope)", stderr)
+	paths := f.fs.String("paths", "", "comma-separated repo paths, at most 5; empty clears the scope")
+	var key string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		key, args = args[0], args[1:]
+	}
+	if code, ok := f.parse(args); !ok {
+		return code
+	}
+	o := taskOut{"scope", *f.asJSON, stdout, stderr}
+	var task claims.Task
+	var list []string
+	var err error
+	switch {
+	case key == "" || f.fs.NArg() > 0:
+		err = usageError("usage: waggle scope <key> --paths a,b; the key comes first and there is only one")
+	case !f.isSet("paths"):
+		err = usageError("scope needs --paths a,b (--paths \"\" clears the scope)")
+	}
+	if err == nil {
+		if task, err = typedTask(key); err == nil {
+			_, err = taskRecordID(task)
+		}
+	}
+	if err == nil {
+		if list, err = splitList("paths", *paths, 99); err == nil {
+			_, err = claims.NormalizePaths(list) // refuse bad paths before any git call
+		}
+	}
+	if err != nil {
+		return failClaims(o, key, err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
+	defer stop()
+	env, err := openEnv(ctx, *f.repo, *f.owner, 0)
+	if err != nil {
+		return failClaims(o, task.Key, err)
+	}
+	res, err := scopeOnce(ctx, env, task.Key, list)
+	o.warn(res.Warnings)
+	if err != nil {
+		return failClaims(o, task.Key, err)
+	}
+	if *f.asJSON {
+		o.json(claimKeyJSON{jsonVersion, "scope", true, task.Key, res.Outcome, rowOf(res.Claim, env.Now()), nonNil(res.Warnings)})
+		return 0
+	}
+	fmt.Fprintln(stdout, claimRowLine(res.Outcome, res.Claim))
 	return 0
 }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -862,4 +863,387 @@ func TestClaimsNoPathOrURLInOutput(t *testing.T) {
 		t.Errorf("(d) warnings %q", res.Warnings)
 	}
 	clLeak(t, "(d) error", asClaimError(err).Error(), remote, repo)
+}
+
+// --- phase t-130b: scope, renew --mine, takeover inside claim ---
+
+func TestClaimsUsageTextScopeRenew(t *testing.T) {
+	var usage bytes.Buffer
+	printUsageTo(&usage)
+	for _, c := range []string{"scope", "renew"} {
+		if !slices.Contains(commandNames, c) || !strings.Contains(usage.String(), "\n  "+c+" ") {
+			t.Errorf("%s missing from commandNames or the usage text", c)
+		}
+	}
+	if got := nearCommand("clam"); got != "claim" {
+		t.Errorf("clam suggests %q", got)
+	}
+	var out, errb bytes.Buffer
+	if exit := runMain([]string{"renew", "-h"}, nil, &out, &errb, os.Getenv); exit != 0 || !strings.Contains(errb.String(), "Usage: waggle renew --mine") {
+		t.Errorf("renew -h: %d %q", exit, errb.String())
+	}
+}
+
+func TestClaimsScopeAndRenewUsage(t *testing.T) {
+	clIsolate(t)
+	repo := clClone(t, clRemote(t))
+	for name, c := range map[string]struct {
+		fn   verb
+		args []string
+	}{
+		"bare renew":      {runRenew, []string{}},
+		"renew ttl zero":  {runRenew, []string{"--mine", "--ttl", "0s"}},
+		"scope no paths":  {runScope, []string{"BACK-1"}},
+		"scope no key":    {runScope, []string{"--paths", "a"}},
+		"scope empty ent": {runScope, []string{"BACK-1", "--paths", "a,,b"}},
+		"scope hive":      {runScope, []string{"T-5", "--paths", "a"}},
+		"scope waggle":    {runScope, []string{"BACK-1", "--paths", ".waggle/x", "--owner", "alice"}},
+		"scope six":       {runScope, []string{"BACK-1", "--paths", "a,b,c,d,e,f", "--owner", "alice"}},
+		"scope dotdot":    {runScope, []string{"BACK-1", "--paths", "../x", "--owner", "alice"}},
+	} {
+		args := append(c.args, "--repo", repo)
+		if exit, out, errb := clRun(c.fn, args...); exit != 2 || out != "" || errb == "" {
+			t.Errorf("%s: exit %d stdout %q stderr %q", name, exit, out, errb)
+		}
+		if exit, j := clJ(t, c.fn, args...); exit != 2 || j.OK || (j.Error.Code != "usage" && j.Error.Code != "invalid_key") {
+			t.Errorf("%s json: exit %d %+v", name, exit, j.Error)
+		}
+	}
+	for _, c := range []struct {
+		fn   verb
+		args []string
+	}{{runRenew, []string{"--mine", "--json", "--repo", repo, "x"}}, {runScope, []string{"BACK-1", "--paths", "a", "--json", "--repo", repo, "BACK-2"}}} {
+		if exit, out, _ := clRun(c.fn, c.args...); exit != 2 || !strings.Contains(out, `"code":"usage"`) {
+			t.Errorf("extra argument %q: %d %q", c.args, exit, out)
+		}
+	}
+	if _, _, errb := clRun(runRenew, "--repo", repo); !strings.Contains(errb, "--mine") {
+		t.Errorf("bare renew does not name --mine: %q", errb)
+	}
+}
+
+func TestClaimsScope(t *testing.T) {
+	base := clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	ref := "refs/waggle/claims/bl-back-1"
+	if exit, _, errb := clRun(runClaim, "BACK-1", "--owner", "Alice", "--repo", repo); exit != 0 {
+		t.Fatal(errb)
+	}
+	sc := func(owner string, paths string) (int, string) {
+		exit, _, errb := clRun(runScope, "BACK-1", "--paths", paths, "--owner", owner, "--repo", repo)
+		return exit, errb
+	}
+	step := func(at time.Time, paths string, want []string, scoped time.Time) {
+		t.Helper()
+		clockSet(t, at)
+		if exit, errb := sc("alice", paths); exit != 0 {
+			t.Fatalf("scope %q: %d %s", paths, exit, errb)
+		}
+		r := clBody(t, remote, "bl-back-1")
+		if !slices.Equal(r.Paths, want) || !r.ScopedAt.Equal(scoped) || r.Holder != "Alice" {
+			t.Errorf("scope %q: paths %v scoped_at %v holder %q", paths, r.Paths, r.ScopedAt, r.Holder)
+		}
+	}
+	t1, t2, t3 := base.Add(time.Minute), base.Add(2*time.Minute), base.Add(3*time.Minute)
+	step(t1, "a", []string{"a"}, t1)                       // empty to [a] sets scoped_at
+	step(t2, "a/b", []string{"a/b"}, t1)                   // narrowing keeps it
+	step(t3, "a/b,c", []string{"a/b", "c"}, t3)            // widening resets it
+	step(t3.Add(time.Minute), "", []string{}, time.Time{}) // clearing removes it
+	if exit, errb := sc("bob", "x"); exit != 4 || !strings.Contains(errb, "not held by you") {
+		t.Errorf("another holder: %d %q", exit, errb)
+	}
+	if _, j := clJ(t, runScope, "BACK-1", "--paths", "x", "--owner", "bob", "--repo", repo); j.Error.Code != "not_holder" {
+		t.Errorf("code %q", j.Error.Code)
+	}
+	if exit, _, errb := clRun(runScope, "BACK-9", "--paths", "x", "--owner", "alice", "--repo", repo); exit != 4 || !strings.Contains(errb, "not held") {
+		t.Errorf("absent key: %d %q", exit, errb)
+	}
+	// in grace the claim is refused and the message says renew comes first.
+	before := clOID(t, remote, ref)
+	clockSet(t, base.Add(2*time.Hour+5*time.Minute))
+	if exit, errb := sc("alice", "x"); exit != 4 || !strings.Contains(errb, "lost or in grace") || !strings.Contains(errb, "renew") || clOID(t, remote, ref) != before {
+		t.Errorf("grace: %d %q", exit, errb)
+	}
+	clOnlyClaims(t, remote)
+}
+
+func TestClaimsScopeLosesAndReverts(t *testing.T) {
+	base := clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	other := clStore(t, remote, base.Add(-time.Hour))
+	ctx := context.Background()
+	if exit, _, errb := clRun(runClaim, "BACK-2", "--paths", "lib", "--owner", "bob", "--repo", repo); exit != 0 {
+		t.Fatal(errb)
+	}
+	ref := "refs/waggle/claims/bl-back-2"
+	clockSet(t, base.Add(time.Minute))
+
+	// refused before the write: Carol already holds src/x, scoped first.
+	if _, err := other.Create(ctx, clRec("c", "carol", base.Add(-time.Hour), "src/x")); err != nil {
+		t.Fatal(err)
+	}
+	pin := clOID(t, remote, ref)
+	exit, j := clJ(t, runScope, "BACK-2", "--paths", "lib,src/x/y", "--owner", "bob", "--repo", repo)
+	if exit != 4 || j.Error.Code != "overlap" || !strings.Contains(j.Error.Message, "bl-c") || clOID(t, remote, ref) != pin {
+		t.Fatalf("pre-check: %d %+v", exit, j.Error)
+	}
+
+	// a rival with an older scoped_at appears after the write: the scope is reverted.
+	afterWrite = func() {
+		afterWrite = nil
+		if _, err := other.Create(ctx, clRec("d", "dave", base.Add(-30*time.Minute), "src/q")); err != nil {
+			t.Error(err)
+		}
+	}
+	exit, _, errb := clRun(runScope, "BACK-2", "--paths", "lib,src/q/z", "--owner", "bob", "--repo", repo)
+	r := clBody(t, remote, "bl-back-2")
+	if exit != 4 || !strings.Contains(errb, "bl-d") || !slices.Equal(r.Paths, []string{"lib"}) || !r.ScopedAt.Equal(base) {
+		t.Fatalf("revert: exit %d stderr %q record %+v", exit, errb, r)
+	}
+	if clOID(t, remote, ref) == pin {
+		t.Error("the scope write and its revert left no new commits")
+	}
+	if exit, _, errb := clRun(runClaims, "--check", "BACK-2", "--owner", "bob", "--repo", repo); exit != 0 {
+		t.Errorf("the claim is not held after the revert: %d %s", exit, errb)
+	}
+	clOnlyClaims(t, remote)
+}
+
+func TestClaimsRenewMine(t *testing.T) {
+	base := clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	hook := filepath.Join(remote, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho x >> pushes\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := map[string]string{}
+	for _, c := range [][]string{{"BACK-1", "alice", "p1"}, {"BACK-2", "alice"}, {"BACK-3", "Alice", "p3"}, {"BACK-4", "bob"}} {
+		args := []string{c[0], "--owner", c[1], "--repo", repo}
+		if len(c) > 2 {
+			args = append(args, "--paths", c[2])
+		}
+		if exit, _, errb := clRun(runClaim, args...); exit != 0 {
+			t.Fatal(errb)
+		}
+		k, _ := claims.KeyFor(claims.SourceBacklog, c[0])
+		old[k] = clOID(t, remote, "refs/waggle/claims/"+k)
+	}
+	pushes := func() int {
+		data, _ := os.ReadFile(filepath.Join(remote, "pushes"))
+		return strings.Count(string(data), "x")
+	}
+	os.Remove(filepath.Join(remote, "pushes"))
+	at := base.Add(30 * time.Minute)
+	clockSet(t, at)
+	exit, j := clJ(t, runRenew, "--mine", "--owner", "alice", "--repo", repo)
+	if exit != 0 || !j.OK || pushes() != 1 {
+		t.Fatalf("renew: exit %d ok %v pushes %d", exit, j.OK, pushes())
+	}
+	for k, oid := range old {
+		ref := "refs/waggle/claims/" + k
+		r := clBody(t, remote, k)
+		if k == "bl-back-4" {
+			if clOID(t, remote, ref) != oid {
+				t.Error("another holder's claim was written")
+			}
+			continue
+		}
+		if clGit(t, remote, "", "rev-parse", ref+"^") != oid || !r.RenewedAt.Equal(at) || !r.ExpiresAt.Equal(at.Add(2*time.Hour)) || !r.ClaimedAt.Equal(base) {
+			t.Errorf("%s: parent, renewed_at %v, expires_at %v or claimed_at %v wrong", k, r.RenewedAt, r.ExpiresAt, r.ClaimedAt)
+		}
+		if len(r.Paths) > 0 && !r.ScopedAt.Equal(base) {
+			t.Errorf("%s: scoped_at %v not kept", k, r.ScopedAt)
+		}
+		if exit, _, errb := clRun(runClaims, "--check", k, "--owner", "alice", "--repo", repo); exit != 0 {
+			t.Errorf("%s not held after renew: %s", k, errb)
+		}
+	}
+	clockSet(t, at.Add(time.Minute))
+	if exit, _, errb := clRun(runRenew, "--mine", "--ttl", "48h", "--owner", "alice", "--repo", repo); exit != 0 {
+		t.Fatal(errb)
+	}
+	if r := clBody(t, remote, "bl-back-1"); r.ExpiresAt.Sub(r.RenewedAt) != 24*time.Hour {
+		t.Errorf("--ttl 48h gave %v", r.ExpiresAt.Sub(r.RenewedAt))
+	}
+	if exit, out, _ := clRun(runRenew, "--mine", "--owner", "nobody", "--repo", repo); exit != 0 || !strings.Contains(out, "no claims held") {
+		t.Errorf("no claims: %d %q", exit, out)
+	}
+	clOnlyClaims(t, remote)
+}
+
+func TestClaimsRenewLostAndExpired(t *testing.T) {
+	base := clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	for _, k := range []string{"BACK-1", "BACK-2", "BACK-3"} {
+		if exit, _, errb := clRun(runClaim, k, "--owner", "alice", "--repo", repo); exit != 0 {
+			t.Fatal(errb)
+		}
+	}
+	if _, err := clStore(t, remote, base).Create(context.Background(), clRec("BACK-4", "alice", base.Add(-5*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	// during the first push another clone moves bl-back-1 and deletes bl-back-2.
+	blob := clGit(t, remote, "x\n", "hash-object", "-w", "--stdin")
+	tree := clGit(t, remote, "100644 blob "+blob+"\tf\n", "mktree")
+	moved := clGit(t, remote, "", "commit-tree", tree, "-m", "moved")
+	script := "#!/bin/sh\nif [ ! -e hooked ]; then\n: > hooked\nunset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\ngit update-ref refs/waggle/claims/bl-back-1 " + moved +
+		"\ngit update-ref -d refs/waggle/claims/bl-back-2\nfi\n"
+	if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clockSet(t, base.Add(time.Minute))
+	exit, out, errb := clRun(runRenew, "--mine", "--owner", "alice", "--repo", repo)
+	if exit != 4 || strings.Count(out, "renewed ") != 1 || !strings.Contains(out, "bl-back-3") {
+		t.Errorf("exit %d stdout %q", exit, out)
+	}
+	for _, want := range []string{"bl-back-1: moved", "bl-back-2: gone", "bl-back-4: expired"} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("stderr lacks %q: %q", want, errb)
+		}
+	}
+	if r := clBody(t, remote, "bl-back-3"); !r.RenewedAt.Equal(base.Add(time.Minute)) {
+		t.Errorf("the untouched claim was not renewed: %v", r.RenewedAt)
+	}
+}
+
+func TestClaimsRenewBacksOffLoser(t *testing.T) {
+	base := clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	for _, c := range [][]string{{"BACK-5", "--paths", "src/z"}, {"BACK-6"}} {
+		if exit, _, errb := clRun(runClaim, append(c, "--owner", "alice", "--repo", repo)...); exit != 0 {
+			t.Fatal(errb)
+		}
+	}
+	// Carol holds the same path with an older scoped_at, written past the checks.
+	if _, err := clStore(t, remote, base).Create(context.Background(), clRec("c", "carol", base.Add(-time.Hour), "src/z")); err != nil {
+		t.Fatal(err)
+	}
+	clockSet(t, base.Add(time.Minute))
+	exit, _, errb := clRun(runRenew, "--mine", "--owner", "alice", "--repo", repo)
+	log, _ := clStoreLog(t, remote)
+	if exit != 4 || !strings.Contains(errb, "bl-back-5: overlap") || clOID(t, remote, "refs/waggle/claims/bl-back-5") != "" ||
+		len(log) == 0 || log[0].Entry.Reason != "backed-off" || log[0].Entry.Key != "bl-back-5" {
+		t.Fatalf("exit %d stderr %q log %+v", exit, errb, log)
+	}
+	if clOID(t, remote, "refs/waggle/claims/bl-back-6") == "" || clOID(t, remote, "refs/waggle/claims/bl-c") == "" {
+		t.Error("a claim without paths, or the winner, was touched")
+	}
+	if r := clBody(t, remote, "bl-back-6"); !r.RenewedAt.Equal(base.Add(time.Minute)) {
+		t.Errorf("the claim without paths was not renewed: %v", r.RenewedAt)
+	}
+}
+
+func TestClaimsTakeoverInsideClaim(t *testing.T) {
+	base := clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	ref := "refs/waggle/claims/bl-back-1"
+	if exit, _, errb := clRun(runClaim, "BACK-1", "--owner", "alice", "--repo", repo); exit != 0 {
+		t.Fatal(errb)
+	}
+	old := clOID(t, remote, ref)
+	for _, d := range []time.Duration{time.Hour, 2*time.Hour + 5*time.Minute} { // live, then grace
+		clockSet(t, base.Add(d))
+		if _, j := clJ(t, runClaim, "BACK-1", "--owner", "bob", "--repo", repo); j.Error.Code != "already_claimed" || clOID(t, remote, ref) != old {
+			t.Fatalf("at +%v: %+v", d, j.Error)
+		}
+	}
+	at := base.Add(3 * time.Hour)
+	clockSet(t, at)
+	exit, out, errb := clRun(runClaim, "BACK-1", "--owner", "bob", "--repo", repo)
+	log, _ := clStoreLog(t, remote)
+	if exit != 0 || !strings.Contains(out, "taken over") || clGit(t, remote, "", "rev-parse", ref+"^") != old ||
+		len(log) == 0 || log[0].Entry.Reason != "taken-over" || log[0].Entry.Holder != "alice" || clBody(t, remote, "bl-back-1").Holder != "bob" {
+		t.Fatalf("takeover: exit %d out %q err %q log %+v", exit, out, errb, log)
+	}
+	// two takers race on the next lapse: one wins.
+	clockSet(t, at.Add(3*time.Hour))
+	var wg sync.WaitGroup
+	exits := make([]int, 2)
+	for i, who := range []string{"carol", "dave"} {
+		wg.Add(1)
+		go func(i int, who, dir string) {
+			defer wg.Done()
+			exits[i], _, _ = clRun(runClaim, "BACK-1", "--owner", who, "--repo", dir)
+		}(i, who, clClone(t, remote))
+	}
+	wg.Wait()
+	if exits[0]+exits[1] != 4 || (exits[0] != 0 && exits[1] != 0) {
+		t.Errorf("two takers gave exits %v, want one 0 and one 4", exits)
+	}
+	clOnlyClaims(t, remote)
+}
+
+func TestClaimsHashShapedKeys(t *testing.T) {
+	clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	for _, a := range []string{"#007", "#0", "#1234567890", "gh-007", "gh-0", "bl-Back-260", "h-ZZ"} {
+		exit, j := clJ(t, runClaim, a, "--owner", "alice", "--repo", repo)
+		if exit != 2 || j.Error.Code != "invalid_key" {
+			t.Errorf("%s: exit %d %+v", a, exit, j.Error)
+		}
+		if _, ok := claimsRoute([]string{a}); !ok {
+			t.Errorf("%s must still route to the new layer to be refused there", a)
+		}
+	}
+	for _, a := range []string{"#123", "gh-9", "bl-back-260", "BACK-260"} {
+		if _, err := typedTask(a); err != nil {
+			t.Errorf("%s: %v", a, err)
+		}
+	}
+	if got := clRefs(t, remote); got != "" {
+		t.Errorf("a refused key wrote %s", got)
+	}
+}
+
+func TestClaimsEnvironmentTypedErrors(t *testing.T) {
+	clIsolate(t)
+	notRepo := t.TempDir()
+	exit, _, errb := clRun(runClaim, "BACK-1", "--owner", "alice", "--repo", notRepo)
+	if exit != 3 || !strings.Contains(errb, "not a git repository") {
+		t.Errorf("not a repo: %d %q", exit, errb)
+	}
+	clLeak(t, "not a repo", errb, notRepo)
+	repo := clClone(t, clRemote(t))
+	cfg := filepath.Join(repo, ".waggle", "control")
+	if err := os.MkdirAll(cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.yaml"), []byte("version: 1\nforge:\n  provider: github\n  remote: upstream\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exit, _, errb = clRun(runClaims, "--repo", repo)
+	if exit != 3 || !strings.Contains(errb, "no remote named") || strings.Contains(errb, "git or remote failure") {
+		t.Errorf("missing remote: %d %q", exit, errb)
+	}
+	clLeak(t, "missing remote", errb, repo)
+}
+
+func TestClaimsAlreadyHeldRecordsOID(t *testing.T) {
+	clIsolate(t)
+	remote := clRemote(t)
+	repo := clClone(t, remote)
+	if exit, _, errb := clRun(runClaim, "BACK-1", "--owner", "alice", "--repo", repo); exit != 0 {
+		t.Fatal(errb)
+	}
+	env, err := openClaimEnv(repo, "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.forget("bl-back-1")
+	if exit, _, _ := clRun(runClaims, "--check", "BACK-1", "--owner", "alice", "--repo", repo); exit != 4 {
+		t.Fatal("setup: --check should fail without the record")
+	}
+	if exit, out, errb := clRun(runClaim, "BACK-1", "--owner", "alice", "--repo", repo); exit != 0 || !strings.Contains(out, "already held") {
+		t.Fatalf("already held: %d %q %q", exit, out, errb)
+	}
+	if exit, _, errb := clRun(runClaims, "--check", "BACK-1", "--owner", "alice", "--repo", repo); exit != 0 {
+		t.Errorf("--check after already_held: %d %q", exit, errb)
+	}
 }
