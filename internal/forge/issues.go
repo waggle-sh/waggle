@@ -103,6 +103,10 @@ func (g *github) OpenIssues(ctx context.Context) (IssueList, error) {
 		if len(items) < per {
 			return out, nil
 		}
+		// Step back up to the largest size the offset is a multiple of, so one
+		// oversize issue does not hold the rest of the read at a small size.
+		for step = 0; consumed%issuePageSizes[step] != 0; step++ {
+		}
 	}
 	out.Truncated = true
 	return out, nil
