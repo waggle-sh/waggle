@@ -150,13 +150,15 @@ func TestMixedOrder(t *testing.T) { // I5
 	tree := MapTree{
 		"backlog/tasks/a.md": "---\nid: BACK-1\nstatus: To Do\npriority: high\n---\n",
 		"backlog/tasks/b.md": "---\nid: BACK-2\nstatus: To Do\n---\n",
+		hd + "T-5.md":        "- **Stage:** ready\n",
+		hd + "T-40.md":       "- **Stage:** ready\n",
 	}
 	iss := fakeLister{list: forge.IssueList{Issues: []forge.Issue{
 		{Number: 7, Labels: []string{"priority: p1"}},
 		{Number: 8},
 	}}}
 	keys := func(order []string) []string {
-		res, err := Gather(context.Background(), []Source{NewBacklog(tree), NewIssues(iss)}, order)
+		res, err := Gather(context.Background(), []Source{NewBacklog(tree), NewIssues(iss), NewHive(tree)}, order)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,10 +169,10 @@ func TestMixedOrder(t *testing.T) { // I5
 		return out
 	}
 	// Bucket 1 holds both a backlog and an issue task; source order breaks the tie.
-	if got, want := keys([]string{"backlog", "github"}), []string{"bl-back-1", "gh-7", "bl-back-2", "gh-8"}; !reflect.DeepEqual(got, want) {
+	if got, want := keys([]string{"backlog", "github", "hive"}), []string{"bl-back-1", "gh-7", "bl-back-2", "gh-8", "ticket-5", "ticket-40"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("backlog first %v, want %v", got, want)
 	}
-	if got, want := keys([]string{"github", "backlog"}), []string{"gh-7", "bl-back-1", "gh-8", "bl-back-2"}; !reflect.DeepEqual(got, want) {
+	if got, want := keys([]string{"hive", "github", "backlog"}), []string{"gh-7", "bl-back-1", "ticket-5", "ticket-40", "gh-8", "bl-back-2"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("github first %v, want %v", got, want)
 	}
 }
