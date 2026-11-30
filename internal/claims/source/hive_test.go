@@ -106,13 +106,73 @@ func TestHiveLeaseLine(t *testing.T) { // H3
 	}
 }
 
+func TestHiveGlobChars(t *testing.T) { // H3b
+	for _, ch := range []string{"*", "?", "[", "]", "{", "}"} {
+		line := "- **Lease (rw):** `a" + ch + "b`"
+		r := readHive(t, MapTree{hd + "T-1.md": hiveFile("ready", line)})
+		if len(r.Tasks) != 1 {
+			t.Fatalf("%q: not offered", ch)
+		}
+		if got := r.Tasks[0].Paths; got != nil {
+			t.Errorf("%q: paths %#v, want nil", ch, got)
+		}
+	}
+}
+
+func TestHiveTitleFirstHeading(t *testing.T) { // H4b
+	cases := []struct{ name, body, want string }{
+		{"fence then real", "```\n# T-1: Fake\n```\n# T-1: Real\n- **Stage:** ready\n", "Real"},
+		{"closed fence only", "```\n# T-1: Fake\n```\n- **Stage:** ready\n", ""},
+		{"open fence only", "```\n# T-1: Fake\n- **Stage:** ready\n", ""},
+		{"tilde fence", "~~~\n# T-1: Fake\n~~~\n# T-1: Real\n- **Stage:** ready\n", "Real"},
+		{"tilde fence only", "~~~\n# T-1: Fake\n~~~\n- **Stage:** ready\n", ""},
+		{"other heading first", "# Notes\n# T-1: Real\n- **Stage:** ready\n", ""},
+		{"short close keeps fence", "````\n```\n# T-1: Fake\n````\n# T-1: Real\n- **Stage:** ready\n", "Real"},
+	}
+	for _, c := range cases {
+		r := readHive(t, MapTree{hd + "T-1.md": c.body})
+		if len(r.Tasks) != 1 {
+			t.Fatalf("%s: not offered", c.name)
+		}
+		if got := r.Tasks[0].Title; got != c.want {
+			t.Errorf("%s: title %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+type fatalStub struct {
+	testing.TB
+	msg string
+}
+
+func (f *fatalStub) Helper() {}
+
+func (f *fatalStub) Fatalf(format string, args ...any) { f.msg = format }
+
 func TestHiveTitleAndOrder(t *testing.T) { // H4
 	tr := MapTree{
 		hd + "T-142.md": "# T-142: Task sources and order\n- **Stage:** ready\n",
 		hd + "T-9.md":   "- **Stage:** ready\n",
 		hd + "T-10.md":  "- **Stage:** ready\n",
 	}
-	r := readHive(t, tr)
+	checkTitleAndOrder(t, readHive(t, tr))
+}
+
+func TestHiveTitleAndOrderShort(t *testing.T) { // H4c
+	r := readHive(t, MapTree{hd + "T-9.md": "- **Stage:** ready\n", hd + "T-10.md": "- **Stage:** ready\n"})
+	f := &fatalStub{}
+	checkTitleAndOrder(f, r)
+	if f.msg == "" {
+		t.Error("two tasks did not fail the length check")
+	}
+}
+
+func checkTitleAndOrder(t testing.TB, r Result) {
+	t.Helper()
+	if len(r.Tasks) != 3 {
+		t.Fatalf("got %d tasks %v, want 3", len(r.Tasks), keys(r))
+		return
+	}
 	for _, k := range r.Tasks {
 		switch k.ID {
 		case "T-142":
