@@ -260,6 +260,7 @@ func TestNextSelectTable(t *testing.T) {
 		{nxTask("bl-p3", "backlog"), ""},
 		{nxTask("bl-p4", "backlog", "src/q"), ""},
 		{nxTask("ticket-20", "hive"), ""},
+		{nxTask("ticket-21", "hive", "src/x/y"), "overlap"}, // a hive task with paths is skipped like any other
 	}
 	var tasks []source.Task
 	for _, r := range rows {
@@ -351,8 +352,11 @@ func TestNextUsage(t *testing.T) {
 	}
 	op := f.clone(t) // no keeper_id here
 	exit, _, errb = clRun(v, "--claim", "--repo", op)
-	if exit == 0 || !strings.Contains(errb, "no claim owner") || len(f.claimRefs(t)) != 0 {
+	if exit != 2 || !strings.Contains(errb, "no claim owner") || len(f.claimRefs(t)) != 0 {
 		t.Errorf("--claim without a holder: %d %q", exit, errb)
+	}
+	if exit, j, _ := nxJ(t, v, "--claim", "--repo", op); exit != 2 || j.OK || j.Error.Code != "usage" {
+		t.Errorf("--claim without a holder --json: %d %+v", exit, j.Error)
 	}
 	if exit, out, errb := clRun(v, "--repo", op, "--source", "backlog"); exit != 0 || !strings.HasPrefix(out, "bl-back-1 backlog Task 1") {
 		t.Errorf("read-only without a holder: %d %q %q", exit, out, errb)
@@ -768,6 +772,45 @@ func TestNextBackOffTriesNext(t *testing.T) {
 		t.Errorf("gh-1 not backed off: %+v", log)
 	}
 	f.check12(t)
+}
+
+// G7 variant: the back-off release of the first try fails, and its warning
+// survives the second try that wins.
+func TestNextBackOffReleaseFailsWarns(t *testing.T) {
+	f := nxFixture(t, nxBacklog(2))
+	nxIssues(t, nil, forge.Issue{Number: 1, Title: "One", Body: "Paths: src/q", Labels: []string{"priority: p0"}, CreatedAt: f.base})
+	const warn = "the back-off release failed; run waggle claims --check"
+	rig := func() {
+		afterWrite = func() {
+			afterWrite = nil
+			f.hold(t, "RIVAL", "bob", f.base.Add(-30*time.Minute), "src/q")
+			clGit(t, f.remote, "", "update-ref", "-d", "refs/waggle/claims/gh-1")
+		}
+	}
+	rig()
+	exit, j, errb := nxJ(t, nxVerb(nxTokens), "--claim", "--owner", "alice", "--repo", f.clone(t))
+	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-1" || len(j.Tried) != 1 || j.Tried[0] != (tryRecord{"gh-1", "overlap"}) {
+		t.Fatalf("json: %d %+v %q", exit, j, errb)
+	}
+	if !slices.Contains(j.Warnings, warn) {
+		t.Errorf("json warnings %q", j.Warnings)
+	}
+	f = nxFixture(t, nxBacklog(2))
+	nxIssues(t, nil, forge.Issue{Number: 1, Title: "One", Body: "Paths: src/q", Labels: []string{"priority: p0"}, CreatedAt: f.base})
+	rig()
+	exit, out, errb := clRun(nxVerb(nxTokens), "--claim", "--owner", "alice", "--repo", f.clone(t))
+	if exit != 0 || !strings.Contains(out, "claimed bl-back-1 for alice") || !strings.Contains(errb, warn) {
+		t.Errorf("text: %d %q %q", exit, out, errb)
+	}
+}
+
+// Empty lists print as [], not null.
+func TestNextJSONEmptyLists(t *testing.T) {
+	f := nxFixture(t, nxBacklog(1))
+	exit, out, errb := clRun(nxVerb(nil), "--json", "--source", "backlog", "--repo", f.clone(t))
+	if exit != 0 || !strings.Contains(out, `"skipped":[]`) || !strings.Contains(out, `"source_skips":[]`) {
+		t.Errorf("%d %q %q", exit, out, errb)
+	}
 }
 
 // G8
