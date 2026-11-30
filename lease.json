@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "ticket_id": "T-147",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "internal/forge/issues.go",
+    "internal/forge/issues_test.go"
+  ],
+  "claimed_at": "2026-11-30T06:08:47Z",
+  "expires_at": "2026-12-03T06:08:47Z",
+  "branches": [
+    "t-147-brief",
+    "t-147"
+  ]
+}
