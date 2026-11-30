@@ -805,8 +805,9 @@ func runClaims(args []string, stdout, stderr io.Writer) int {
 }
 
 const (
-	recordWarn   = "could not record the claim oid; run waggle claims --check"
-	scopeLostMsg = "%s: the claim is lost or in grace; run waggle renew --mine first"
+	recordWarn     = "could not record the claim oid; run waggle claims --check"
+	scopeGraceMsg  = "%s: the claim is in grace; run waggle renew --mine first"
+	scopeLapsedMsg = "%s: the claim has lapsed; claim it again with waggle claim %s"
 )
 
 // record notes the oid of this clone's own write, warning once when it cannot.
@@ -836,8 +837,10 @@ func scopeOnce(ctx context.Context, env *claimEnv, key string, paths []string) (
 		return claimResult{}, cerr("bad_ref", 4, "%s: the ref holds an unreadable claim", key)
 	case !ok, !sameHolder(prev.Record.Holder, env.Holder):
 		return claimResult{}, cerr("not_holder", 4, "%s: not held by you", key)
+	case prev.Record.StateAt(now) == claims.StateGrace:
+		return claimResult{}, cerr("lost", 4, scopeGraceMsg, key)
 	case prev.Record.StateAt(now) != claims.StateLive:
-		return claimResult{}, cerr("lost", 4, scopeLostMsg, key)
+		return claimResult{}, cerr("lost", 4, scopeLapsedMsg, key, key)
 	}
 	rec, err := claims.Scoped(prev.Record, paths, now)
 	if err != nil {
@@ -850,7 +853,7 @@ func scopeOnce(ctx context.Context, env *claimEnv, key string, paths []string) (
 	}
 	c, err := env.Store.Update(ctx, prev, rec)
 	if errors.Is(err, store.ErrLost) {
-		err = cerr("lost", 4, scopeLostMsg, key)
+		err = cerr("lost", 4, scopeLapsedMsg, key, key)
 	}
 	if err != nil {
 		return claimResult{}, err

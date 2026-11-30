@@ -959,11 +959,24 @@ func TestClaimsScope(t *testing.T) {
 	if exit, _, errb := clRun(runScope, "BACK-9", "--paths", "x", "--owner", "alice", "--repo", repo); exit != 4 || !strings.Contains(errb, "not held") {
 		t.Errorf("absent key: %d %q", exit, errb)
 	}
-	// in grace the claim is refused and the message says renew comes first.
+	// in grace the claim is refused and the message says renew comes first; past
+	// grace it says the claim lapsed and to claim it again. No ref moves.
 	before := clOID(t, remote, ref)
-	clockSet(t, base.Add(2*time.Hour+5*time.Minute))
-	if exit, errb := sc("alice", "x"); exit != 4 || !strings.Contains(errb, "lost or in grace") || !strings.Contains(errb, "renew") || clOID(t, remote, ref) != before {
-		t.Errorf("grace: %d %q", exit, errb)
+	expiry := clBody(t, remote, "bl-back-1").EffectiveExpiry()
+	for _, row := range []struct {
+		name string
+		at   time.Time
+		has  string
+		not  string
+	}{
+		{"in grace", expiry.Add(claims.Grace / 2), "in grace; run waggle renew --mine first", "lapsed"},
+		{"past grace", expiry.Add(claims.Grace + time.Minute), "lapsed; claim it again with waggle claim bl-back-1", "renew"},
+	} {
+		clockSet(t, row.at)
+		exit, errb := sc("alice", "x")
+		if exit != 4 || !strings.Contains(errb, row.has) || strings.Contains(errb, row.not) || clOID(t, remote, ref) != before {
+			t.Errorf("%s: %d %q", row.name, exit, errb)
+		}
 	}
 	clOnlyClaims(t, remote)
 }
