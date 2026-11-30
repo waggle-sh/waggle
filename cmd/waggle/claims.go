@@ -19,10 +19,12 @@ import (
 	"time"
 
 	"github.com/waggle-sh/waggle/internal/claims"
+	"github.com/waggle-sh/waggle/internal/claims/mirror"
 	"github.com/waggle-sh/waggle/internal/claims/store"
 	"github.com/waggle-sh/waggle/internal/comb"
 	"github.com/waggle-sh/waggle/internal/config"
 	"github.com/waggle-sh/waggle/internal/dispatch"
+	"github.com/waggle-sh/waggle/internal/forge"
 	"github.com/waggle-sh/waggle/internal/layout"
 )
 
@@ -32,6 +34,61 @@ var claimNow = time.Now
 // afterWrite runs after every successful claim write and before the re-list.
 // Tests set it to inject a rival write. It is nil in production.
 var afterWrite func()
+
+// mirrorApplier is what a claims verb needs of the issue mirror.
+type mirrorApplier = interface {
+	Apply(context.Context, mirror.Event) mirror.Result
+}
+
+// mirrorFor returns the issue mirror of a repo and remote, or nil for none. It
+// is nil off github.com, silently. Tests replace it with a recorder.
+var mirrorFor = func(ctx context.Context, repo, remote string) mirrorApplier {
+	m, warning := openMirror(repo, remote)
+	if warning != "" {
+		fmt.Fprintln(os.Stderr, "mirror: "+warning)
+	}
+	return m
+}
+
+var mirrorTimeout = 20 * time.Second
+
+// openMirror builds the writer of a github.com remote. No config file is needed.
+// A remote that is not github.com gives nil and no warning; missing auth gives
+// nil and one.
+func openMirror(repo, remote string) (mirrorApplier, string) {
+	f, err := forge.New("github", forge.Options{RepoDir: repo, Remote: remote})
+	if errors.Is(err, forge.ErrNoForgeAuth) {
+		return nil, "skipped, no GitHub auth (gh login or GITHUB_TOKEN)"
+	}
+	if err != nil {
+		return nil, ""
+	}
+	if w, ok := f.(forge.IssueWriter); ok {
+		return mirror.New(w, mirror.Options{}), ""
+	}
+	return nil, ""
+}
+
+// mirrorAfter shows a claim event on its issue. It runs after the claim is
+// final, is bounded by mirrorTimeout and cannot change any result: warnings go
+// to stderr and nothing else comes back.
+func mirrorAfter(ctx context.Context, env *claimEnv, ev mirror.Event) {
+	if ctx.Err() != nil || claims.IsHiveKey(ev.Rec.Key) {
+		return
+	}
+	if !env.mirrorOpen {
+		env.mirror, env.mirrorOpen = mirrorFor(ctx, env.root, env.remote), true
+	}
+	if env.mirror == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, mirrorTimeout)
+	defer cancel()
+	ev.Now = env.Now()
+	for _, w := range env.mirror.Apply(ctx, ev).Warnings {
+		fmt.Fprintln(os.Stderr, "mirror: "+clean(w))
+	}
+}
 
 var (
 	claimShapeHash    = regexp.MustCompile(`^(?:#|gh-)[0-9]+$`)
@@ -158,6 +215,10 @@ type claimEnv struct {
 	Max       int
 	holderErr error
 	common    string
+
+	root, remote string // for the issue mirror
+	mirror       mirrorApplier
+	mirrorOpen   bool
 }
 
 // openClaimEnv resolves the repo, the remote and the holder. A missing holder is
@@ -171,7 +232,7 @@ func openClaimEnv(repo, owner string, max int) (*claimEnv, error) {
 	if cfg, err := config.Load(filepath.Join(root, layout.Config)); err == nil && cfg.Forge.Remote != "" {
 		remote = cfg.Forge.Remote
 	}
-	e := &claimEnv{Holder: owner, Now: func() time.Time { return claimNow().UTC().Truncate(time.Second) }, Max: max}
+	e := &claimEnv{Holder: owner, Now: func() time.Time { return claimNow().UTC().Truncate(time.Second) }, Max: max, root: root, remote: remote}
 	if e.Holder == "" {
 		if e.Holder, err = config.LoadKeeperID(root); err != nil {
 			e.holderErr = usageError("no claim owner; pass --owner <your GitHub login> or create .waggle/control/local.yaml with keeper_id: <your GitHub login>")
@@ -395,12 +456,18 @@ func claimOnce(ctx context.Context, env *claimEnv, task claims.Task, in claimInp
 	}
 	cs := claims.Overlaps(me, v2.Held)
 	if !claims.Loses(cs) {
+		ev := mirror.Event{Kind: mirror.Claimed, Rec: c.Record, OID: c.OID}
+		if lapsed != nil {
+			ev.Kind, ev.Prev = mirror.TakenOver, &lapsed.Record
+		}
+		mirrorAfter(ctx, env, ev)
 		return res, nil
 	}
 	if err := env.Store.Release(ctx, c, env.Holder, claims.ReasonBackedOff); err != nil {
 		res.Warnings = append(res.Warnings, "the back-off release failed; run waggle claims --check")
 	} else {
 		env.forget(c.Key)
+		mirrorAfter(ctx, env, mirror.Event{Kind: mirror.BackedOff, Rec: c.Record, OID: c.OID, Reason: claims.ReasonBackedOff})
 	}
 	return res, overlapError(cs)
 }
@@ -433,6 +500,7 @@ func releaseOnce(ctx context.Context, env *claimEnv, key string, merged bool) (s
 		return "", c, err
 	}
 	env.forget(key)
+	mirrorAfter(ctx, env, mirror.Event{Kind: mirror.Released, Rec: c.Record, OID: c.OID, Reason: reason})
 	return outcome, c, nil
 }
 
@@ -869,6 +937,7 @@ func scopeOnce(ctx context.Context, env *claimEnv, key string, paths []string) (
 	}
 	cs := claims.Overlaps(me, v2.Held)
 	if !claims.Loses(cs) {
+		mirrorAfter(ctx, env, mirror.Event{Kind: mirror.Scoped, Rec: c.Record, OID: c.OID})
 		return res, nil
 	}
 	if back, err := env.Store.Update(ctx, c, prev.Record); err != nil {
@@ -876,6 +945,7 @@ func scopeOnce(ctx context.Context, env *claimEnv, key string, paths []string) (
 	} else {
 		res.Claim = back
 		env.record(back, &res.Warnings)
+		mirrorAfter(ctx, env, mirror.Event{Kind: mirror.Scoped, Rec: back.Record, OID: back.OID})
 	}
 	return res, overlapError(cs)
 }
@@ -937,12 +1007,18 @@ func renewOnce(ctx context.Context, env *claimEnv, ttl time.Duration) (renewResu
 	for _, c := range rn.Renewed {
 		if len(c.Record.Paths) == 0 || !claims.Loses(claims.Overlaps(claims.ClaimOf(c.Record), v2.Held)) {
 			res.Renewed = append(res.Renewed, c)
+			ev := mirror.Event{Kind: mirror.Renewed, Rec: c.Record, OID: c.OID}
+			if i := slices.IndexFunc(mine, func(m store.Claim) bool { return m.Key == c.Key }); i >= 0 {
+				ev.Prev = &mine[i].Record
+			}
+			mirrorAfter(ctx, env, ev)
 			continue
 		}
 		if env.Store.Release(ctx, c, env.Holder, claims.ReasonBackedOff) != nil {
 			res.Warnings = append(res.Warnings, "the back-off release failed; run waggle claims --check")
 		} else {
 			env.forget(c.Key)
+			mirrorAfter(ctx, env, mirror.Event{Kind: mirror.BackedOff, Rec: c.Record, OID: c.OID, Reason: claims.ReasonBackedOff})
 		}
 		res.Problems = append(res.Problems, renewProblem{c.Key, "overlap"})
 	}
