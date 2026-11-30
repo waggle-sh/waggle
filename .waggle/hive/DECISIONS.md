@@ -8254,3 +8254,22 @@
 **Keeper choice:** Option 1, approved by the Head Keeper on 2026-11-29, read at 9:28 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3696), in the words "Approve both as written".
 
 **Rationale:** The brief PRs merged under e3391 (#381 at fc33c22, #382 at 1caf4d8), but their Status lines still read "awaits Head Keeper approval"; this entry is the approval to build. Q-T130-3 option 1 is built as T-145 phase t-145d (D-423, #391) and Q-T131-1 option 1 as T-145 phase t-145c (D-422, #390). T-130 phase t-130 merged in #385 (6cf60ba) and phase t-130b is open in #396. T-131 waits for T-142 phases t-142b (#395, open) and t-142c (not built).
+
+## D-426: T-147 and T-148: approve both briefs for build
+
+- **Date:** 2026-11-30
+- **Kind:** technical
+- **Tickets:** T-147, T-148
+- **Supersedes:** none
+
+**Question:** Approve the T-147 (#399) and T-148 (#400) briefs so agents can build them?
+
+**Options considered:**
+1. Approve both briefs, mark both ready and dispatch their builds.
+2. Hold one or both briefs for changes.
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, approved by the Head Keeper on 2026-11-30, read at 9:12 AM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3778), in the words "Yes, approve both (recommended)".
+
+**Rationale:** The approval to build answers Q-T147-3 as option 3 (dispatch now) in place of its Recommended option 1 (wait in backlog for a real truncated read); every other question of both briefs is built as its Recommended line says. #399 merged at 41bd986 and #400 at 8baad00, each after a main-only catch-up that kept its patch-id. Neither lease overlaps another held claim: T-147 holds `internal/forge/issues.go` and its test beside T-128's new `issue_write.go`, and T-148 holds `internal/claims/source/hive.go` and its test.
