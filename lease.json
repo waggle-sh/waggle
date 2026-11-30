@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "ticket_id": "T-131",
+  "keeper_id": "paulternate19",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "cmd/waggle/main.go",
+    "cmd/waggle/next.go",
+    "cmd/waggle/next_test.go",
+    "docs/claims.md"
+  ],
+  "claimed_at": "2026-11-30T17:21:25Z",
+  "expires_at": "2026-12-03T17:21:25Z",
+  "branches": [
+    "t-131",
+    "t-131b"
+  ]
+}
