@@ -68,6 +68,11 @@ type tryResult struct{ Task source.Task }
 var retryCodes = []string{"already_claimed", "overlap", "lost", "expired", "bad_ref"}
 
 func skipReason(t source.Task, snap store.Snapshot, held []claims.Claim, o nextOpts) (reason, note string) {
+	// A task whose record could never validate (Record.Validate: task length
+	// 1..MaxTaskBytes) would make every claim try fail as usage and stop next.
+	if len(t.ID) < 1 || len(t.ID) > claims.MaxTaskBytes {
+		return "bad_task", ""
+	}
 	if i := slices.IndexFunc(held, func(c claims.Claim) bool { return c.Key == t.Key }); i >= 0 {
 		return "held", "held by " + held[i].Holder
 	}
@@ -106,6 +111,15 @@ func selectNext(tasks []source.Task, snap store.Snapshot, held []claims.Claim, o
 		}
 	}
 	return offered, skips
+}
+
+// truncKey shortens a key for a warning line; a bad_task key can carry a long raw id.
+func truncKey(k string) string {
+	const max = 16
+	if len(k) <= max {
+		return k
+	}
+	return strings.ToValidUTF8(k[:max], "") + "..."
 }
 
 // claimTries tries the offered tasks in order, at most maxClaimTries, and never
@@ -315,6 +329,11 @@ func runNext(args []string, stdout, stderr io.Writer, getenv func(string) string
 		warns = append(warns, fmt.Sprintf("%d items were skipped by the sources", len(got.Skipped)))
 	}
 	offered, skips := selectNext(got.Tasks, v.Snap, v.Held, opts)
+	for _, s := range skips[:min(len(skips), maxNextReport)] {
+		if s.Reason == "bad_task" {
+			warns = append(warns, fmt.Sprintf("%s skipped: %s", truncKey(clean(s.Key)), s.Reason))
+		}
+	}
 	out := nextJSON{Version: jsonVersion, Command: "next", OK: true, Tried: []tryRecord{}, Skipped: []nextSkip{}, SourceSkips: []nextSourceSkipJSON{}, Truncated: len(skips) > maxNextReport}
 	out.Skipped = append(out.Skipped, skips[:min(len(skips), maxNextReport)]...)
 	for _, k := range got.Skipped[:min(len(got.Skipped), maxNextReport)] {
