@@ -116,6 +116,46 @@ func TestWindowBodyInert(t *testing.T) {
 	}
 }
 
+// P4: whatever the backtick runs in a hostile body, windowBody stays in bounds
+// and its fence is longer than every run it encloses.
+func TestWindowBodyBacktickRuns(t *testing.T) {
+	rows := []struct{ name, body string }{
+		{"run 30000", strings.Repeat("`", 30000)},
+		{"run 65536", strings.Repeat("`", 65536)},
+		{"text 70000 then run 20000", strings.Repeat("x", 70000) + strings.Repeat("`", 20000)},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			out := windowBody("bl-back-260", WindowTask{Path: "p.md", SHA: "abc", Body: r.body})
+			if len(out) > maxWindowBody {
+				t.Fatalf("size %d over %d", len(out), maxWindowBody)
+			}
+			lines := strings.Split(out, "\n")
+			var fences []int
+			for i, l := range lines {
+				if i > 0 && l != "" && strings.Trim(l, "`") == "" {
+					fences = append(fences, i)
+				}
+			}
+			if len(fences) < 2 {
+				t.Fatalf("want two fence lines, found %d", len(fences))
+			}
+			open, closeAt := fences[0], fences[len(fences)-1]
+			fence := len(lines[open])
+			if len(lines[closeAt]) != fence {
+				t.Fatalf("fences differ: %d and %d", fence, len(lines[closeAt]))
+			}
+			for _, l := range lines[open+1 : closeAt] {
+				for _, run := range tickRun.FindAllString(l, -1) {
+					if len(run) >= fence {
+						t.Fatalf("run of %d inside a fence of %d", len(run), fence)
+					}
+				}
+			}
+		})
+	}
+}
+
 // P11: a task that names exactly one issue uses it and never edits it.
 func TestReferenceIssue(t *testing.T) {
 	task := fileTask()

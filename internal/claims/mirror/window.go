@@ -71,16 +71,28 @@ func windowBody(key string, t WindowTask) string {
 		}
 		return r
 	}, strings.ToValidUTF8(t.Body, ""))
+	fence, tail := windowFence(body), ""
+	for {
+		room := max(0, maxWindowBody-len(head)-2*len(fence)-2-len(cutNote)-1)
+		if len(body) <= room {
+			break
+		}
+		// Cut, then size the fence to what is left: a cut only shortens runs, so
+		// the new fence is no longer and the cut body still fits.
+		body, tail = strings.ToValidUTF8(body[:room], ""), "\n"+cutNote
+		fence = windowFence(body)
+	}
+	return head + fence + "\n" + body + "\n" + fence + tail
+}
+
+// windowFence is a backtick fence one longer than the longest backtick run in
+// body, and at least three.
+func windowFence(body string) string {
 	run := 2
 	for _, r := range tickRun.FindAllString(body, -1) {
 		run = max(run, len(r))
 	}
-	fence := strings.Repeat("`", run+1)
-	tail := ""
-	if room := maxWindowBody - len(head) - 2*len(fence) - 2 - len(cutNote) - 1; len(body) > room {
-		body, tail = strings.ToValidUTF8(body[:room], ""), "\n"+cutNote
-	}
-	return head + fence + "\n" + body + "\n" + fence + tail
+	return strings.Repeat("`", run+1)
 }
 
 // window finds the issue that shows a Backlog.md claim: the window found by its
