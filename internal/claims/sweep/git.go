@@ -59,7 +59,11 @@ func childEnv(parent, extra, call []string) []string {
 type gitState struct {
 	repoDir, remote, bin string
 	extraEnv             []string
+	now                  func() time.Time // the run's clock; set by Run, time.Now when nil
 }
+
+// setClock makes the state commit carry the run's clock (section 5.4).
+func (g *gitState) setClock(now func() time.Time) { g.now = now }
 
 // NewGitState is the real StateStore. remote must be a plain remote name.
 func NewGitState(repoDir, remote, gitBinary string, extraEnv []string) (StateStore, error) {
@@ -168,7 +172,11 @@ func (g *gitState) Write(ctx context.Context, data []byte, expect string) (strin
 	if err != nil {
 		return "", err
 	}
-	at := time.Now().UTC().Format(time.RFC3339)
+	now := g.now
+	if now == nil {
+		now = time.Now
+	}
+	at := now().UTC().Format(time.RFC3339)
 	ident := []string{"GIT_AUTHOR_NAME=waggle", "GIT_AUTHOR_EMAIL=waggle@localhost", "GIT_COMMITTER_NAME=waggle",
 		"GIT_COMMITTER_EMAIL=waggle@localhost", "GIT_AUTHOR_DATE=" + at, "GIT_COMMITTER_DATE=" + at}
 	commit, err := g.run(ctx, nil, ident, "commit-tree", "--no-gpg-sign", strings.TrimSpace(string(tree)), "-m", "sweep state")

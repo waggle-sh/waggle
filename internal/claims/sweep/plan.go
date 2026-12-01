@@ -11,7 +11,8 @@ import (
 	"github.com/waggle-sh/waggle/internal/claims/store"
 )
 
-// Merged is a merged pull request that names a task. It is empty in phase t-132.
+// Merged is a merged pull request; Task is the key it names ("" for none),
+// from TaskOf.
 type Merged struct {
 	Number   int
 	Author   string
@@ -32,7 +33,7 @@ type Input struct {
 	DryRun  bool
 }
 
-// Release is a claim to release on merge (phase t-132b).
+// Release is a claim to release on merge.
 type Release struct {
 	Claim  store.Claim
 	Reason string
@@ -65,6 +66,7 @@ func Plan(in Input) Actions {
 	var act Actions
 	next := State{At: now, OIDs: map[string]string{}}
 	var keep []string
+	kept := map[string]store.Claim{}
 	here := map[string]bool{}
 	for _, b := range in.Bad {
 		here[b.Key] = true
@@ -79,9 +81,16 @@ func Plan(in Input) Actions {
 			continue
 		}
 		keep = append(keep, c.Key)
+		kept[c.Key] = c
 		if len(next.OIDs) < MaxStateOIDs {
 			next.OIDs[c.Key] = c.OID
 		}
+	}
+	pairs, authors := planMerged(in, kept)
+	for _, r := range pairs {
+		act.Release = append(act.Release, r)
+		keep = slices.DeleteFunc(keep, func(k string) bool { return k == r.Claim.Key })
+		delete(next.OIDs, r.Claim.Key)
 	}
 	for _, h := range in.Hive {
 		if claims.IsHiveKey(h.Key) {
@@ -91,6 +100,7 @@ func Plan(in Input) Actions {
 	slices.Sort(keep)
 	act.Render = slices.Compact(keep)
 	act.Next = next
+	act.Reports = reports(in, now, authors)
 	if in.StateOK {
 		act.Vanished = vanished(in, here)
 	}
