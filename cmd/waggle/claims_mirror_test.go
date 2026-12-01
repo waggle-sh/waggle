@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -446,4 +447,64 @@ func TestWindowSourceBuilt(t *testing.T) {
 	if got, _ := readWindowTask(tree, claims.Record{Task: "BACK-999"}, "o/r"); !got.Gone {
 		t.Fatalf("missing file is not gone: %+v", got)
 	}
+}
+
+// failDir is a Tree whose ReadDir fails for one directory.
+type failDir struct {
+	source.Tree
+	dir string
+	err error
+}
+
+func (f failDir) ReadDir(dir string) ([]source.Entry, error) {
+	if dir == f.dir {
+		return nil, f.err
+	}
+	return f.Tree.ReadDir(dir)
+}
+
+func TestReadWindowTask(t *testing.T) {
+	rec := claims.Record{Key: "bl-back-260", Task: "BACK-260"}
+	file := "backlog/tasks/back-260 - A task.md"
+	t.Run("found", func(t *testing.T) {
+		tree := source.MapTree{file: fmt.Sprintf(taskFile, "In Progress", "the body")}
+		got, err := readWindowTask(tree, rec, "o/r")
+		if err != nil || got.Gone || got.Last || got.Path != file || got.Body != "the body\n" ||
+			!slices.Equal(got.References, []string{"#9", "docs/x.md"}) {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("last status", func(t *testing.T) {
+		tree := source.MapTree{file: fmt.Sprintf(taskFile, "Done", "b")}
+		if got, err := readWindowTask(tree, rec, "o/r"); err != nil || !got.Last {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("no tasks folder", func(t *testing.T) {
+		tree := source.MapTree{"backlog/config.yml": "project_name: x\n"}
+		if got, err := readWindowTask(tree, rec, "o/r"); err != nil || !got.Gone {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("no file with the id", func(t *testing.T) {
+		tree := source.MapTree{"backlog/tasks/back-261 - Other.md": "---\nid: BACK-261\n---\n"}
+		if got, err := readWindowTask(tree, rec, "o/r"); err != nil || !got.Gone {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("read error is not gone", func(t *testing.T) {
+		boom := errors.New("boom")
+		tree := failDir{Tree: source.MapTree{file: fmt.Sprintf(taskFile, "Done", "b")}, dir: "backlog/tasks", err: boom}
+		got, err := readWindowTask(tree, rec, "o/r")
+		if !errors.Is(err, boom) || got.Gone {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("no leading rule", func(t *testing.T) {
+		tree := source.MapTree{file: "id: BACK-260\nstatus: Done\n"}
+		got, err := readWindowTask(tree, rec, "o/r")
+		if err != nil || got.Body != "" {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
 }

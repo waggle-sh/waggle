@@ -115,7 +115,13 @@ func readWindowTask(t source.Tree, rec claims.Record, repo string) (mirror.Windo
 		return mirror.WindowTask{}, errors.New("no backlog folder")
 	}
 	dir, prefix := cfg.Folder+"/tasks", strings.ToLower(rec.Task)+" - "
-	entries, _ := t.ReadDir(dir)
+	entries, err := t.ReadDir(dir)
+	if errors.Is(err, source.ErrNotFound) {
+		return mirror.WindowTask{Gone: true}, nil
+	}
+	if err != nil {
+		return mirror.WindowTask{}, err
+	}
 	for _, e := range entries {
 		if e.Kind != source.KindFile || !strings.HasPrefix(strings.ToLower(e.Name), prefix) || !strings.HasSuffix(e.Name, ".md") {
 			continue
@@ -129,8 +135,10 @@ func readWindowTask(t source.Tree, rec claims.Record, repo string) (mirror.Windo
 			continue
 		}
 		w := mirror.WindowTask{Path: dir + "/" + e.Name, SHA: e.ID}
-		if _, body, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n")[3:], "\n---\n"); ok {
-			w.Body = body
+		if rest, ok := strings.CutPrefix(strings.ReplaceAll(string(data), "\r\n", "\n"), "---\n"); ok {
+			if _, body, ok := strings.Cut("\n"+rest, "\n---\n"); ok {
+				w.Body = body
+			}
 		}
 		status, _ := fm.Scalar("status")
 		w.Last = len(cfg.Statuses) > 0 && strings.EqualFold(status, cfg.Statuses[len(cfg.Statuses)-1])
