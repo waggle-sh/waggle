@@ -11,11 +11,12 @@
     "internal/claims/sweep",
     "site/content/cli.md"
   ],
-  "claimed_at": "2026-12-01T16:37:59Z",
-  "expires_at": "2026-12-04T16:37:59Z",
+  "claimed_at": "2026-12-01T18:10:43Z",
+  "expires_at": "2026-12-04T18:10:43Z",
   "branches": [
     "t-132",
     "t-132b",
-    "t-132c"
+    "t-132c",
+    "t-132-units-brief"
   ]
 }
