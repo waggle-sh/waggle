@@ -426,7 +426,7 @@ func Upgrade(opts UpgradeOptions) error {
 	}
 	fmt.Fprintln(out, upgradeLastLine)
 	if opts.PR {
-		text, err := decisionText(oldPin, newPin, plan.gateOnly)
+		text, err := decisionText(oldPin, newPin, plan.gateOnly, true)
 		if err != nil {
 			return err
 		}
@@ -743,7 +743,7 @@ type decisionInput struct {
 // A gate-only repo gets text with no reference to this project's own tickets
 // or decisions; a full hive keeps its text.
 func printDecision(out io.Writer, oldPin, newPin string, gateOnly bool) error {
-	text, err := decisionText(oldPin, newPin, gateOnly)
+	text, err := decisionText(oldPin, newPin, gateOnly, false)
 	if err != nil {
 		return err
 	}
@@ -752,7 +752,9 @@ func printDecision(out io.Writer, oldPin, newPin string, gateOnly bool) error {
 }
 
 // decisionText is the block printDecision prints, also used as the PR body.
-func decisionText(oldPin, newPin string, gateOnly bool) (string, error) {
+// forPR is true for the --pr body: the entry is not in that PR, so a gate-only
+// repo is told to run the command after the merge.
+func decisionText(oldPin, newPin string, gateOnly, forPR bool) (string, error) {
 	in := decisionInput{
 		Kind:           "technical",
 		Title:          "Upgrade hive pin to " + newPin,
@@ -771,6 +773,9 @@ func decisionText(oldPin, newPin string, gateOnly bool) (string, error) {
 		in.Rationale = newPin + " is the build the maintainers chose for this repo."
 		in.Tickets = []string{}
 		runLine = "Run: waggle decide --file upgrade-decision.json and commit the entry in the same PR."
+		if forPR {
+			runLine = "The decide entry is not in this PR. After the merge, run: waggle decide --file upgrade-decision.json"
+		}
 	}
 	b, err := json.MarshalIndent(in, "", "  ")
 	if err != nil {

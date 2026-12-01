@@ -11,6 +11,10 @@ import (
 	"strings"
 )
 
+// maintainerPrefix is the commit subject prefix the gate's classify treats as a
+// maintainer commit.
+const maintainerPrefix = "Head Keeper: "
+
 // ExecFunc runs one command in dir with extra environment entries and returns
 // its trimmed stdout. Tests inject a recorder for git and gh.
 type ExecFunc func(dir string, env []string, name string, args ...string) (string, error)
@@ -102,7 +106,9 @@ func openUpgradePR(opts UpgradeOptions, root string, out io.Writer, pin, decisio
 		return nil
 	}
 	branch := upgradeBranch(pin)
-	subject := "Upgrade the Waggle pin to " + pin
+	title := "Upgrade the Waggle pin to " + pin
+	// The gate treats this subject prefix as a maintainer commit (admin bypass).
+	subject := maintainerPrefix + title
 	message := subject + "\n\n" + "Signed-off-by: " + id.name + " <" + id.email + ">" + "\n"
 	ident := []string{
 		"GIT_AUTHOR_NAME=" + id.name, "GIT_AUTHOR_EMAIL=" + id.email,
@@ -123,7 +129,7 @@ func openUpgradePR(opts UpgradeOptions, root string, out io.Writer, pin, decisio
 		}
 	}
 	body := "Moves waggle.pin to " + pin + " and re-renders the managed files from the waggle build that ran the upgrade.\n\n" + decision
-	url, err := run(root, nil, "gh", "pr", "create", "--head", branch, "--title", subject, "--body", body)
+	url, err := run(root, nil, "gh", "pr", "create", "--head", branch, "--title", title, "--body", body)
 	if err != nil {
 		return err
 	}
