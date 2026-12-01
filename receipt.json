@@ -1,29 +1,28 @@
 {
   "version": 1,
-  "source": "release",
-  "ticket_id": "T-132",
+  "source": "gate_run",
+  "ticket_id": "T-152",
   "keeper_id": "paulternate",
   "co_keepers": [],
   "role": "builder",
   "gate": "full",
-  "claimed_at": "2026-12-01T21:45:59Z",
+  "claimed_at": "2026-12-01T22:20:48Z",
   "branches": [
-    "t-132",
-    "t-132b",
-    "t-132c",
-    "t-132-lister-brief"
+    "t-152-brief",
+    "t-152",
+    "t-152b"
   ],
-  "base_sha": "5bdf386e01f2e1f4677c016b02d8e90cf08c8393",
-  "merged_sha": "b79405ddd5ecc8ad7dc4827c83c558134c7137a5",
-  "merged_at": "2026-12-01T18:10:21Z",
-  "pr_number": 413,
-  "pr_author": "paulternate19",
-  "head_branch": "t-132",
+  "base_sha": "023a18b4d3f3737ba1cadb1b15e13c0935a56692",
+  "merged_sha": "302fd9f80a483b6886c62384c0dec863ae0b3062",
+  "merged_at": "2026-12-01T22:55:47Z",
+  "pr_number": 424,
+  "pr_author": "paulternate",
+  "head_branch": "t-152-brief",
   "approvers": [
-    "paulternate"
+    "paulternate19"
   ],
   "released_by": "paulternate",
   "status": "merged",
   "incomplete": false,
-  "merge_proof": "forge"
+  "merge_proof": "binding"
 }
