@@ -25,7 +25,7 @@ Plain terms used here:
 
 A commit names its task in one of three ways: a subject that starts `T-<id>: `, a `Waggle-Ticket:` trailer, or a PR branch named `waggle/T-<id>` or `t-<id>` with an optional `-suffix` (`cmd/waggle/gate_commits.go:33-36, 51-64, 69-90`). The first source present wins. Two sources that name different tasks fail with `ticket conflict`, including a branch task that differs from a commit's subject or trailer. A commit that names none fails with `commit has no T-<id>: prefix, Waggle-Ticket: trailer or ticket branch` (`cmd/waggle/gate_commits.go:309-359`; tests `cmd/waggle/gate_bind_test.go`). A merge from the base branch with nothing to bind takes its first parent's task (`cmd/waggle/gate_commits.go:349-352`).
 
-A commit whose subject starts `Head Keeper: ` is a maintainer commit: it always fails the lease check, so it needs an admin bypass, or a forged check (L11), to merge (`cmd/waggle/gate_commits.go:314-317`). The message is `commit <12 hex> "<subject>": maintainer commit (subject starts "Head Keeper: "): merge with an admin bypass`.
+A commit whose subject starts `Head Keeper: ` is a maintainer commit: it always fails the lease check, so it needs an admin bypass, or a forged check (L11), to merge (`cmd/waggle/gate_commits.go:322-325`). The message is `commit <12 hex> "<subject>": maintainer commit (subject starts "Head Keeper: "): merge with an admin bypass`.
 
 ## 3. The claim's branch check
 
@@ -151,7 +151,7 @@ Exit 0 pass, 1 check failed, 2 usage, 3 git or I/O error. No override flag exist
 
 `.waggle/control/config.yaml`, as `waggle init --gate-only` seeds it (`internal/scaffold/templates/gate-config.yaml.tmpl:9-17`):
 
-- `waggle.pin`: the Waggle build the repo runs, a release tag or a 40-hex commit. Change it only through `waggle upgrade`.
+- `waggle.pin`: the Waggle build the repo runs, a release tag or a 40-hex commit. Change it only through `waggle upgrade`. The commit of `waggle upgrade --pr` is a `Head Keeper: ` maintainer commit (section 2) that merges with an admin bypass, and its decision entry is a separate `waggle decide` step after the merge.
 - `forge.provider`: `github`. `forge.remote`: `origin`; claims are pushed to this remote and the gate fetches them from it.
 - `gate.protected_paths`: comma separated repo-relative paths whose change fails the check unless a listed approver's approval and a re-run pass it, or the Head Keeper's signature on the head commit does (section 6), or an admin bypasses (L11).
 - `.waggle/control/allowed_signers` (a separate file, not a config key): the Head Keeper's SSH key in `ssh-keygen` allowed_signers format, read from the base commit (section 6).
