@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/waggle-sh/waggle/internal/claims"
+	"github.com/waggle-sh/waggle/internal/claims/mirror"
+	"github.com/waggle-sh/waggle/internal/claims/store"
+	"github.com/waggle-sh/waggle/internal/claims/sweep"
+)
+
+const sweepToken = "ghp_planted_token_value"
+
+var sweepT0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+// sweepFake answers Claims, Mirror and StateStore and counts every write.
+type sweepFake struct {
+	snap   store.Snapshot
+	writes []string
+}
+
+func (f *sweepFake) List(context.Context) (store.Snapshot, error) { return f.snap, nil }
+func (f *sweepFake) ReadLog(context.Context, int) ([]store.LogItem, error) {
+	return nil, nil
+}
+func (f *sweepFake) Release(_ context.Context, c store.Claim, _, _ string) error {
+	f.writes = append(f.writes, "release "+c.Key)
+	return nil
+}
+func (f *sweepFake) Render(_ context.Context, c store.Claim) error {
+	f.writes = append(f.writes, "render "+c.Key)
+	return nil
+}
+func (f *sweepFake) RenderHive(context.Context, claims.Claim) error { return nil }
+func (f *sweepFake) Clear(_ context.Context, key, _ string) error {
+	f.writes = append(f.writes, "clear "+key)
+	return nil
+}
+func (f *sweepFake) Vanished(context.Context, string, string) error { return nil }
+func (f *sweepFake) Read(context.Context) ([]byte, string, error)   { return nil, "", nil }
+func (f *sweepFake) Write(context.Context, []byte, string) (string, error) {
+	f.writes = append(f.writes, "state")
+	return "", nil
+}
+
+func sweepClaim(id string, expires time.Time) store.Claim {
+	key, _ := claims.KeyFor(claims.SourceBacklog, id)
+	ref, _ := claims.RefName(key)
+	r := claims.Record{V: 1, Key: key, Source: claims.SourceBacklog, Task: id, Title: "t", Holder: "someone", Lead: "lead",
+		ClaimedAt: expires.Add(-2 * time.Hour), RenewedAt: expires.Add(-2 * time.Hour), ExpiresAt: expires}
+	return store.Claim{Key: key, Ref: ref, OID: strings.Repeat("a", 40), Record: r}
+}
+
+// useSweepFake replaces the real wiring and the mirror, and counts their calls.
+func useSweepFake(t *testing.T) (f *sweepFake, opened *int) {
+	t.Helper()
+	f = &sweepFake{snap: store.Snapshot{Claims: []store.Claim{
+		sweepClaim("EXP-1", sweepT0.Add(-time.Hour)), sweepClaim("LIVE-1", sweepT0.Add(time.Hour))}}}
+	opened = new(int)
+	old, oldFor := sweepOpen, mirrorFor
+	sweepOpen = func(context.Context, string, bool) (sweep.Deps, error) {
+		*opened++
+		return sweep.Deps{Claims: f, Mirror: f, State: f, Now: func() time.Time { return sweepT0 }}, nil
+	}
+	mirrorFor = func(context.Context, string, string) mirrorApplier { *opened++; return nil }
+	t.Cleanup(func() { sweepOpen, mirrorFor = old, oldFor })
+	return f, opened
+}
+
+func runSweepCmd(args ...string) (code int, stdout, stderr string) {
+	var out, errb bytes.Buffer
+	env := map[string]string{"GITHUB_TOKEN": sweepToken}
+	code = runMain(append([]string{"sweep"}, args...), strings.NewReader(""), &out, &errb, func(k string) string { return env[k] })
+	return code, out.String(), errb.String()
+}
+
+func TestSweepUsageErrors(t *testing.T) {
+	_, opened := useSweepFake(t)
+	for _, args := range [][]string{{"--remote", "-x"}, {"--repo", "a", "b"}, {"--repo", "a b/c"}, {"--bogus"}, {"extra"}} {
+		if code, _, _ := runSweepCmd(args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+	if *opened != 0 {
+		t.Fatal("a usage error opened the forge")
+	}
+}
+
+func TestSweepNoTokenIsEnvironmentError(t *testing.T) {
+	_, opened := useSweepFake(t)
+	var out, errb bytes.Buffer
+	code := runMain([]string{"sweep"}, strings.NewReader(""), &out, &errb, func(string) string { return "" })
+	if code != 3 || *opened != 0 || !strings.Contains(errb.String(), "GITHUB_TOKEN") {
+		t.Fatalf("exit %d, opened %d, stderr %q", code, *opened, errb.String())
+	}
+}
+
+func TestSweepDryRunWritesNothing(t *testing.T) {
+	f, _ := useSweepFake(t)
+	code, stdout, stderr := runSweepCmd("--dry-run")
+	if code != 0 || len(f.writes) != 0 {
+		t.Fatalf("exit %d, writes %v", code, f.writes)
+	}
+	if !strings.Contains(stderr, "would expire bl-exp-1 ") || !strings.Contains(stderr, "would render bl-live-1 ") || !strings.Contains(stdout, "dry run") {
+		t.Fatalf("plan not printed:\n%s\n%s", stdout, stderr)
+	}
+}
+
+func TestSweepJSON(t *testing.T) {
+	f, _ := useSweepFake(t)
+	code, stdout, stderr := runSweepCmd("--json")
+	if code != 0 || strings.Count(stdout, "\n") != 1 {
+		t.Fatalf("exit %d, stdout %q", code, stdout)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["version"] != float64(1) || got["command"] != "sweep" || got["expired"] != float64(1) || got["rendered"] != float64(1) {
+		t.Fatalf("object %v", got)
+	}
+	if w, ok := got["warnings"].([]any); !ok || len(w) != 0 {
+		t.Fatalf("warnings %v", got["warnings"])
+	}
+	if want := []string{"release bl-exp-1", "clear bl-exp-1", "render bl-live-1", "state"}; strings.Join(f.writes, ",") != strings.Join(want, ",") {
+		t.Fatalf("writes %v", f.writes)
+	}
+	if strings.Contains(stdout+stderr, sweepToken) {
+		t.Fatal("the token was printed")
+	}
+}
+
+type sweepApplyRec struct{ events []mirror.Event }
+
+func (r *sweepApplyRec) Apply(_ context.Context, ev mirror.Event) mirror.Result {
+	r.events = append(r.events, ev)
+	return mirror.Result{}
+}
+
+func TestSweepMirrorAdapter(t *testing.T) {
+	c := sweepClaim("EXP-1", sweepT0.Add(-time.Hour))
+	rec := &sweepApplyRec{}
+	m := &sweepMirror{ap: rec, now: func() time.Time { return sweepT0 }, recs: map[string]store.Claim{c.Key: c}}
+	ctx := context.Background()
+	if err := m.Render(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Clear(ctx, c.Key, claims.ReasonExpired); err != nil {
+		t.Fatal(err)
+	}
+	if m.Clear(ctx, "bl-other-1", claims.ReasonExpired) == nil {
+		t.Fatal("Clear of an unlisted key succeeded")
+	}
+	if len(rec.events) != 2 || rec.events[0].Kind != mirror.Claimed || rec.events[1].Kind != mirror.Released ||
+		rec.events[1].Reason != claims.ReasonExpired || rec.events[1].OID != c.OID || !rec.events[1].Now.Equal(sweepT0) {
+		t.Fatalf("events %+v", rec.events)
+	}
+	for i := 0; i < 3; i++ {
+		_ = m.RenderHive(ctx, claims.Claim{Key: "ticket-9"})
+		_ = m.Vanished(ctx, c.Key, c.OID)
+	}
+	if len(rec.events) != 2 || len(m.warnings) != 2 {
+		t.Fatalf("no-ops wrote %d events and %d warnings", len(rec.events)-2, len(m.warnings))
+	}
+}

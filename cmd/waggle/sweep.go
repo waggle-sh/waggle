@@ -108,11 +108,11 @@ func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintf(stdout, "%s\n", data)
 		return 0
 	}
-	verb := ""
 	if *dry {
-		verb = "would "
+		fmt.Fprintf(stdout, "waggle sweep: dry run, would expire %d, render %d, announce %d vanished\n", res.Expired, res.Rendered, res.Vanished)
+		return 0
 	}
-	fmt.Fprintf(stdout, "waggle sweep: %sexpired %d, rendered %d, vanished %d\n", verb, res.Expired, res.Rendered, res.Vanished)
+	fmt.Fprintf(stdout, "waggle sweep: expired %d, rendered %d, vanished %d\n", res.Expired, res.Rendered, res.Vanished)
 	return 0
 }
 

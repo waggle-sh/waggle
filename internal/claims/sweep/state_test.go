@@ -27,7 +27,9 @@ func TestStateGoldenAndRoundTrip(t *testing.T) {
 
 func TestParseStateDamaged(t *testing.T) {
 	ok := fmt.Sprintf(`{"v":1,"at":"2026-12-01T12:00:00Z","oids":{"bl-a-1":%q}}`, oidFor("a"))
-	entry := func(k, v string) string { return fmt.Sprintf(`{"v":1,"at":"2026-12-01T12:00:00Z","oids":{%q:%q}}`, k, v) }
+	entry := func(k, v string) string {
+		return fmt.Sprintf(`{"v":1,"at":"2026-12-01T12:00:00Z","oids":{%q:%q}}`, k, v)
+	}
 	many := make([]string, MaxStateOIDs+1)
 	for i := range many {
 		many[i] = fmt.Sprintf("%q:%q", fmt.Sprintf("bl-k-%d", i), oidFor("x"))
