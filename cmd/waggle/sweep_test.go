@@ -64,13 +64,16 @@ func useSweepFake(t *testing.T) (f *sweepFake, opened *int) {
 	f = &sweepFake{snap: store.Snapshot{Claims: []store.Claim{
 		sweepClaim("EXP-1", sweepT0.Add(-time.Hour)), sweepClaim("LIVE-1", sweepT0.Add(time.Hour))}}}
 	opened = new(int)
-	old, oldFor := sweepOpen, mirrorFor
+	old, oldFor, oldMerged := sweepOpen, mirrorFor, sweepMerged
+	sweepMerged = func(context.Context, string, string, string) func(context.Context, time.Time) ([]sweep.Merged, error) {
+		return nil
+	}
 	sweepOpen = func(context.Context, string, bool) (sweep.Deps, error) {
 		*opened++
 		return sweep.Deps{Claims: f, Mirror: f, State: f, Now: func() time.Time { return sweepT0 }}, nil
 	}
 	mirrorFor = func(context.Context, string, string) mirrorApplier { *opened++; return nil }
-	t.Cleanup(func() { sweepOpen, mirrorFor = old, oldFor })
+	t.Cleanup(func() { sweepOpen, mirrorFor, sweepMerged = old, oldFor, oldMerged })
 	return f, opened
 }
 
@@ -176,6 +179,53 @@ func TestSweepDryRunWritesNothing(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "would expire bl-exp-1 ") || !strings.Contains(stderr, "would render bl-live-1 ") || !strings.Contains(stdout, "dry run") {
 		t.Fatalf("plan not printed:\n%s\n%s", stdout, stderr)
+	}
+}
+
+// T1 at the verb: reports and a release on merge reach the JSON object and the
+// log as keys and counts, with no login, path or title; the lister is the
+// injected one and no network is used.
+func TestSweepReportsAndMergedRelease(t *testing.T) {
+	f, _ := useSweepFake(t)
+	f.snap = store.Snapshot{}
+	for _, id := range []string{"A-1", "A-2", "A-3", "A-4", "A-5", "A-6"} {
+		f.snap.Claims = append(f.snap.Claims, sweepClaim(id, sweepT0.Add(time.Hour)))
+	}
+	f.snap.Bad = []store.Bad{{Key: "bl-bad-1", OID: strings.Repeat("b", 40), Rule: "claim.json"}}
+	var since time.Time
+	old := sweepMerged
+	sweepMerged = func(context.Context, string, string, string) func(context.Context, time.Time) ([]sweep.Merged, error) {
+		return func(_ context.Context, s time.Time) ([]sweep.Merged, error) {
+			since = s
+			return []sweep.Merged{{Number: 7, Author: "Stranger", MergedAt: sweepT0, Task: "bl-a-1"}}, nil
+		}
+	}
+	t.Cleanup(func() { sweepMerged = old })
+	code, stdout, stderr := runSweepCmd("--json")
+	if code != 0 || since.IsZero() {
+		t.Fatalf("exit %d, since %v, stderr %q", code, since, stderr)
+	}
+	var got struct {
+		Released int
+		Reports  []struct {
+			Kind, Key string
+			N         int
+		}
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, r := range got.Reports {
+		kinds[r.Kind] = r.N
+	}
+	if got.Released != 1 || kinds["over-cap"] != 6 || kinds["bad-ref:claim.json"] != 1 || kinds["pr-not-holder"] != 1 {
+		t.Fatalf("released %d reports %+v", got.Released, got.Reports)
+	}
+	for _, secret := range []string{"someone", "Stranger", "stranger", sweepToken} {
+		if strings.Contains(stdout+stderr, secret) {
+			t.Fatalf("output carries %q:\n%s\n%s", secret, stdout, stderr)
+		}
 	}
 }
 

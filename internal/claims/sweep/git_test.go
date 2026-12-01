@@ -213,6 +213,7 @@ type e2e struct {
 	gs     StateStore
 	mirror *fake
 	log    bytes.Buffer
+	merged func(context.Context, time.Time) ([]Merged, error)
 	exp    store.Claim
 	grace  store.Claim
 	live   store.Claim
@@ -253,7 +254,7 @@ func newE2E(t *testing.T) *e2e {
 
 func (e *e2e) run(t *testing.T) Result {
 	t.Helper()
-	res, err := Run(context.Background(), Deps{Claims: e.st, Mirror: e.mirror, State: e.gs, Now: func() time.Time { return t0 }, Log: &e.log}, false)
+	res, err := Run(context.Background(), Deps{Claims: e.st, Mirror: e.mirror, State: e.gs, Now: func() time.Time { return t0 }, Log: &e.log, Merged: e.merged}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,5 +329,60 @@ func TestNothingElseWritten(t *testing.T) {
 	}
 	if got := g(t, e.dir, "", "for-each-ref", "refs/waggle/claims/"); got != "" {
 		t.Errorf("the local clone has claim refs: %s", got)
+	}
+}
+
+// G6: a merged PR naming the live claim releases it with reason merged and the
+// holder in the log; a second run changes nothing.
+func TestEndToEndMergeRelease(t *testing.T) {
+	e := newE2E(t)
+	var since []time.Time
+	e.merged = func(_ context.Context, s time.Time) ([]Merged, error) {
+		since = append(since, s)
+		return []Merged{{Number: 5, Author: "somebody-else", MergedAt: t0.Add(-time.Minute), Task: e.live.Key}}, nil
+	}
+	res := e.run(t)
+	if res.Released != 1 || refOID(t, e.remote, e.live.Ref) != "" {
+		t.Fatalf("first run %+v, live ref %q", res, refOID(t, e.remote, e.live.Ref))
+	}
+	items, err := e.st.ReadLog(context.Background(), 10)
+	var merged []store.LogItem
+	for _, it := range items {
+		if it.Entry.Reason == claims.ReasonMerged {
+			merged = append(merged, it)
+		}
+	}
+	if err != nil || len(merged) != 1 || merged[0].Entry.Key != e.live.Key || merged[0].Entry.Holder != e.live.Record.Holder || merged[0].Entry.Oid != e.live.OID {
+		t.Fatalf("log %+v %v", items, err)
+	}
+	if e.count("clear:"+e.live.Key+":merged") != 1 {
+		t.Fatalf("mirror calls %v", e.mirror.calls)
+	}
+	n := len(items)
+	if res := e.run(t); res.Released != 0 {
+		t.Fatalf("second run %+v", res)
+	}
+	if items, _ := e.st.ReadLog(context.Background(), 10); len(items) != n {
+		t.Fatalf("second run wrote log entries: %d, was %d", len(items), n)
+	}
+	if len(since) != 2 || !since[0].Equal(t0.Add(-Lookback)) || !since[1].Equal(t0.Add(-time.Hour)) {
+		t.Fatalf("since %v", since)
+	}
+}
+
+// The state commit is dated by the run's clock, not the wall clock.
+func TestStateCommitUsesInjectedClock(t *testing.T) {
+	isolate(t)
+	remote := newRemote(t)
+	s := newState(t, remote)
+	past := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	f := &fake{}
+	d := f.deps(&bytes.Buffer{})
+	d.State, d.Now = s, func() time.Time { return past }
+	if _, err := Run(context.Background(), d, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := g(t, remote, "", "log", "-1", "--format=%aI %cI", StateRef); got != "2001-02-03T04:05:06Z 2001-02-03T04:05:06Z" {
+		t.Fatalf("commit dates %q", got)
 	}
 }

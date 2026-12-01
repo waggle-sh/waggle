@@ -24,6 +24,7 @@ import (
 	"github.com/waggle-sh/waggle/internal/claims/sweep"
 	"github.com/waggle-sh/waggle/internal/comb"
 	"github.com/waggle-sh/waggle/internal/config"
+	"github.com/waggle-sh/waggle/internal/forge"
 	"github.com/waggle-sh/waggle/internal/layout"
 )
 
@@ -39,16 +40,25 @@ var (
 )
 
 type sweepJSON struct {
-	Version      int      `json:"version"`
-	Command      string   `json:"command"`
-	OK           bool     `json:"ok"`
-	DryRun       bool     `json:"dry_run"`
-	Expired      int      `json:"expired"`
-	Released     int      `json:"released"`
-	Rendered     int      `json:"rendered"`
-	Vanished     int      `json:"vanished"`
-	StateWritten bool     `json:"state_written"`
-	Warnings     []string `json:"warnings"`
+	Version      int               `json:"version"`
+	Command      string            `json:"command"`
+	OK           bool              `json:"ok"`
+	DryRun       bool              `json:"dry_run"`
+	Expired      int               `json:"expired"`
+	Released     int               `json:"released"`
+	Rendered     int               `json:"rendered"`
+	Vanished     int               `json:"vanished"`
+	StateWritten bool              `json:"state_written"`
+	Warnings     []string          `json:"warnings"`
+	Reports      []sweepReportJSON `json:"reports"`
+}
+
+// sweepReportJSON is a report: a rule name, a key and a count, never a login,
+// a path or a title.
+type sweepReportJSON struct {
+	Kind string `json:"kind"`
+	Key  string `json:"key,omitempty"`
+	N    int    `json:"n"`
 }
 
 // runSweep is waggle sweep [--remote <name>] [--repo <owner/repo>] [--dry-run]
@@ -99,6 +109,9 @@ func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return fail(3, "%v", err)
 	}
 	deps.Log = stderr
+	if deps.Merged == nil {
+		deps.Merged = sweepMerged(ctx, *remote, want, getenv("GITHUB_TOKEN"))
+	}
 	res, err := sweep.Run(ctx, deps, *dry)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -110,7 +123,10 @@ func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintf(stderr, "waggle sweep: warning: %s\n", clean(w))
 	}
 	if *asJSON {
-		o := sweepJSON{jsonVersion, "sweep", true, *dry, res.Expired, res.Released, res.Rendered, res.Vanished, res.StateWritten, []string{}}
+		o := sweepJSON{jsonVersion, "sweep", true, *dry, res.Expired, res.Released, res.Rendered, res.Vanished, res.StateWritten, []string{}, []sweepReportJSON{}}
+		for _, r := range res.Reports {
+			o.Reports = append(o.Reports, sweepReportJSON{r.Kind, r.Key, r.N})
+		}
 		for _, w := range res.Warnings {
 			o.Warnings = append(o.Warnings, clean(w))
 		}
@@ -119,11 +135,35 @@ func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 0
 	}
 	if *dry {
-		fmt.Fprintf(stdout, "waggle sweep: dry run, would expire %d, render %d, announce %d vanished\n", res.Expired, res.Rendered, res.Vanished)
+		fmt.Fprintf(stdout, "waggle sweep: dry run, would expire %d, release %d, render %d, announce %d vanished\n", res.Expired, res.Released, res.Rendered, res.Vanished)
 		return 0
 	}
-	fmt.Fprintf(stdout, "waggle sweep: expired %d, rendered %d, vanished %d\n", res.Expired, res.Rendered, res.Vanished)
+	fmt.Fprintf(stdout, "waggle sweep: expired %d, released %d, rendered %d, vanished %d\n", res.Expired, res.Released, res.Rendered, res.Vanished)
 	return 0
+}
+
+// sweepMerged is the merged pull request lister of one run, read-only and built
+// from the token and the wanted (else the remote's) repository. It is nil when no
+// repository can be named, which turns release on merge off. Tests replace it.
+var sweepMerged = func(ctx context.Context, remote, repo, token string) func(context.Context, time.Time) ([]sweep.Merged, error) {
+	if repo == "" {
+		repo = sweepRemoteRepo(ctx, remote)
+	}
+	l, err := forge.NewTokenPullLister(repo, token, "https://api.github.com")
+	if err != nil {
+		return nil
+	}
+	return func(ctx context.Context, since time.Time) ([]sweep.Merged, error) {
+		list, err := l.MergedSince(ctx, since)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]sweep.Merged, 0, len(list.Pulls))
+		for _, p := range list.Pulls {
+			out = append(out, sweep.Merged{Number: p.Number, Author: p.Author, MergedAt: p.MergedAt, Task: sweep.TaskOf(p.Body)})
+		}
+		return out, nil
+	}
 }
 
 // sweepRemoteName is the remote to use: the flag, else forge.remote of the

@@ -3,10 +3,12 @@
 package sweep
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/waggle-sh/waggle/internal/claims"
@@ -46,6 +48,9 @@ type Deps struct {
 	Hive   func(ctx context.Context) ([]claims.Claim, error)
 	Now    func() time.Time
 	Log    io.Writer
+	// Merged lists the pull requests merged since a time. Nil means no release
+	// on merge.
+	Merged func(ctx context.Context, since time.Time) ([]Merged, error)
 }
 
 // Result counts what a run did (or, under dry-run, would do).
@@ -53,6 +58,7 @@ type Result struct {
 	Expired, Released, Rendered, Vanished int
 	Warnings                              []string
 	StateWritten                          bool
+	Reports                               []Report
 }
 
 func short(oid string) string { return oid[:min(12, len(oid))] }
@@ -67,6 +73,9 @@ func Run(ctx context.Context, d Deps, dry bool) (Result, error) {
 	}
 	warn := func(format string, a ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, a...)) }
 	now := d.Now().UTC().Truncate(time.Second)
+	if c, ok := d.State.(interface{ setClock(func() time.Time) }); ok {
+		c.setClock(d.Now)
+	}
 
 	data, stateOID, serr := d.State.Read(ctx)
 	in := Input{Now: now, DryRun: dry}
@@ -91,14 +100,25 @@ func Run(ctx context.Context, d Deps, dry bool) (Result, error) {
 			warn("read the hive claims failed")
 		}
 	}
-	if in.StateOK && missing(in.State, snap) {
+	if d.Merged != nil && len(snap.Claims) > 0 {
+		if in.Merged, err = d.Merged(ctx, Since(now, in.State, in.StateOK)); err != nil {
+			in.Merged = nil
+			warn("read the merged pull requests failed")
+		}
+	}
+	named := slices.ContainsFunc(in.Merged, func(m Merged) bool { return m.Task != "" })
+	if (in.StateOK && missing(in.State, snap)) || named {
 		if in.Log, err = d.Claims.ReadLog(ctx, store.MaxLogRead); err != nil {
-			in.StateOK = false
+			in.StateOK, in.Merged = false, nil
 			warn("read the claim log failed")
 		}
 	}
 
 	act := Plan(in)
+	for _, r := range act.Reports {
+		fmt.Fprintf(out, "report %s %s %d\n", r.Kind, cmp.Or(r.Key, "-"), r.N)
+	}
+	res.Reports = act.Reports
 	byKey := map[string]store.Claim{}
 	for _, c := range in.Claims {
 		byKey[c.Key] = c
@@ -155,6 +175,38 @@ func Run(ctx context.Context, d Deps, dry bool) (Result, error) {
 			return res, err
 		}
 		if err := d.Mirror.Clear(ctx, c.Key, claims.ReasonExpired); err != nil {
+			warn("clear %s failed", c.Key)
+		}
+	}
+	for _, r := range act.Release {
+		c := r.Claim
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if dry {
+			fmt.Fprintf(out, "would release %s %s %s\n", c.Key, short(c.OID), r.Reason)
+			res.Released++
+			continue
+		}
+		// The store wants the holder for a merge; the merged PR is the proof.
+		err := d.Claims.Release(ctx, c, c.Record.Holder, r.Reason)
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
+			return res, ctx.Err()
+		case errors.Is(err, store.ErrLost):
+			fmt.Fprintf(out, "skipped, moved %s\n", c.Key)
+			continue
+		default:
+			warn("release %s failed", c.Key)
+			continue
+		}
+		res.Released++
+		fmt.Fprintf(out, "released %s %s %s\n", c.Key, short(c.OID), r.Reason)
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if err := d.Mirror.Clear(ctx, c.Key, r.Reason); err != nil {
 			warn("clear %s failed", c.Key)
 		}
 	}
