@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "ticket_id": "T-150",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "cmd/waggle/claims.go",
+    "cmd/waggle/claims_mirror_test.go",
+    "internal/claims/mirror"
+  ],
+  "claimed_at": "2026-12-01T16:02:29Z",
+  "expires_at": "2026-12-04T16:02:29Z",
+  "branches": [
+    "t-150-brief",
+    "t-150",
+    "t-150b"
+  ]
+}
