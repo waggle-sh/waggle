@@ -199,3 +199,23 @@ The block holds these settings:
 Only `claims.sources` and `claims.max_per_holder` are named in the design. The other key names are not specified here; a later config ticket decides.
 
 Create the two labels, `claimed` and `waggle-task`, in the repo. Run `waggle sweep` from a timer every 15 minutes, with a fine-grained token limited to the repo's contents and issues. Do not use a GitHub-hosted scheduled workflow: it is delayed under load and a custom ref push triggers none.
+
+## 9. `waggle next`
+
+`waggle next [--claim] [--source backlog|github|hive] [--label <l>]... [--paths a,b] [--lead <name>] [--owner <login>] [--max-per-holder <n>] [--repo <dir>] [--json]` prints the top task nobody holds, from Backlog.md, GitHub issues and hive tasks, in the order of section 7b. Without `--claim` it writes nothing: no ref, no log entry, no label.
+
+**Where it reads.** One `git ls-remote` of the remote's `HEAD`, `refs/waggle/claims/*` and `refs/waggle/claim-log` gives the default branch head and every claim. The head commit is fetched if it is not local, and the Backlog.md and hive task files are read from that commit, never from the working tree, the index or another branch. A three-day-old checkout cannot hand out finished work. A run makes one `ls-remote` however many tasks there are. The hive leases come from the claim namespace as `waggle claims` reads them. Issues come from one paginated list when `GITHUB_REPOSITORY` and `GITHUB_TOKEN` are set; without them the issue source is skipped with a warning, and `--source github` without them is an environment error. A source that fails is a warning and the others are still offered. A repo with no `.waggle/hive/tasks` has no hive source and no hive warning.
+
+**Which tasks are offered.** A task is left out, with its reason in the `skipped` list of `--json`, when:
+
+1. `held`: a live claim, a claim in grace, a hive lease on `ticket-<n>` or one of your own claims holds its key. A claim past expiry and grace does not hold it, so the task is offered and `--claim` takes it over.
+2. `bad_ref`: the claim ref on its key is unreadable. It fails closed, as `waggle claim` would refuse it.
+3. `overlap`: the task states paths and they overlap a held claim (section 5). A task with no known paths is never left out for overlap. A hive task is held by its `ticket-<n>` key (a live hive lease), and like any task with known paths it is skipped as `overlap` when its lease line overlaps a held claim; most hive tasks have no known paths and are never skipped for overlap.
+4. `label`, `paths` or `source`: a filter did not keep it. `--label` (repeat up to 5 times) keeps a task that has every label, with ASCII case folding. `--paths` keeps a task whose known paths overlap one of the given paths, or whose paths are unknown; it is a focus and does not change what `--claim` writes. `--source` reads one source.
+5. `bad_task`: the task's id is empty or longer than the claim record's task limit, so no claim could be written for it. It is never offered, and `skipped` and warnings name it by its key only, never by the raw id, so one bad task file does not stop `next` or `next --claim`.
+
+**`--claim`.** It claims the first offered task in the same command, with the same checks as `waggle claim`. On `already_claimed`, `overlap`, `lost`, `expired` or `bad_ref` it tries the next offered task, at most 5 tries, and never the same key twice. It stops at once on `holder_cap`, `usage`, `environment`, `interrupted` and any other error. A hive task is never tried: it is printed with a note to claim it with `waggle claim T-<n>`, and the loop goes on to the next task. The claim is scoped to the task's own known paths and carries its title.
+
+**Output.** Text prints one line: key, source, title, the known paths if any, and the bucket as `p0` to `p3` or `none`; with `--claim` a second line gives the claim. Warnings and one line per lost try go to stderr. `--json` prints one object: `version`, `command`, `ok`, `task` (or `null`), `claimed` (or `null`), `tried` (`{key, code}` per try), `skipped` (at most 50, with `truncated`), `source_skips` (at most 50), `warnings` and, on failure, `error`.
+
+**Exit codes.** 0 when it answered (a read with nothing to offer is 0, with `"task": null`), 1 interrupted, 2 usage, 3 environment, 4 refused. `--claim` that offers nothing, or loses its tries, is exit 4 with the code `nothing_to_claim` and the `tried` list. The other error codes are those of section 8.
