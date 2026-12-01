@@ -386,6 +386,9 @@ func runNext(args []string, stdout, stderr io.Writer, getenv func(string) string
 		o.json(out)
 		return 0
 	}
+	for _, t := range out.Tried {
+		fmt.Fprintf(o.stderr, "waggle next: tried %s: %s\n", clean(t.Key), t.Code)
+	}
 	switch {
 	case chosen == nil:
 		fmt.Fprintln(stdout, "no task to offer")
