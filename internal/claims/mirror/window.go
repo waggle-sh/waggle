@@ -15,11 +15,12 @@ import (
 // WindowTask is a Backlog.md task file at the default branch head. Last is true
 // when its status is the last one; Gone when the file left tasks/. References
 // holds the file's references; the reader writes a reference to an issue of
-// this repository as #<n>.
+// this repository as #<n>. Title is the title a hive window shows ("" for
+// none); a Backlog.md window takes its title from the claim record.
 type WindowTask struct {
-	Path, SHA, Body string
-	Last, Gone      bool
-	References      []string
+	Path, SHA, Body, Title string
+	Last, Gone             bool
+	References             []string
 }
 
 // WindowSource reads the task file of a claim at the default branch head.
@@ -139,6 +140,12 @@ func (m *Mirror) window(ctx context.Context, ev Event, warn func(string)) int {
 	return info.Number
 }
 
+// staleBody is true when the banner of w does not show the sha of t.
+func staleBody(w Issue, t WindowTask) bool {
+	sha := bannerSHA.FindStringSubmatch(w.Body)
+	return sha == nil || sha[1] != strings.Trim(plain(t.SHA, 64), "`")
+}
+
 // syncWindow keeps a window Waggle created in step with its file: a new claim
 // reopens it and re-renders the body when the file's sha changed, and a release
 // closes it when the task finished or left tasks/.
@@ -154,7 +161,7 @@ func (m *Mirror) syncWindow(ctx context.Context, ev Event, w Issue, t WindowTask
 		if !w.Open {
 			state("open")
 		}
-		if sha := bannerSHA.FindStringSubmatch(w.Body); !t.Gone && (sha == nil || sha[1] != strings.Trim(plain(t.SHA, 64), "`")) {
+		if !t.Gone && staleBody(w, t) {
 			b := windowBody(ev.Rec.Key, t)
 			e.Body = &b
 		}

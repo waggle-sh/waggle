@@ -128,6 +128,15 @@ func releasedText(ev Event) string {
 
 var statusText = map[Kind]string{Claimed: "claimed", Scoped: "scope changed", Renewed: "renewed", TakenOver: "taken over"}
 
+// renderVanished is the sticky of a claim whose ref is gone with no log entry.
+// The record is gone too, so the text holds the key, the last claim commit seen
+// and the time. oid is 40 or 64 lower-case hex.
+func renderVanished(key, oid string, s Shown, now time.Time) string {
+	return strings.Join([]string{Marker(key), s.line(),
+		"**Waggle claim: claim vanished without a release (last seen " + plain(oid[:7], 7) + ")**",
+		"As of " + plain(now.UTC().Format(timeLayout), 20) + "."}, "\n")
+}
+
 // RenderComment is the sticky comment: the full current state, never a delta.
 // Line 1 is Marker, line 2 is s as the hidden state line. It is pure and holds
 // no mention, no control byte and no line that starts with a waggle marker
