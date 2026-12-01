@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"syscall"
+	"time"
+
+	"github.com/waggle-sh/waggle/internal/claims"
+	"github.com/waggle-sh/waggle/internal/claims/mirror"
+	"github.com/waggle-sh/waggle/internal/claims/store"
+	"github.com/waggle-sh/waggle/internal/claims/sweep"
+	"github.com/waggle-sh/waggle/internal/comb"
+	"github.com/waggle-sh/waggle/internal/config"
+	"github.com/waggle-sh/waggle/internal/layout"
+)
+
+// sweepDeadline bounds one run; the timer's flock keeps two runs apart.
+var sweepDeadline = 5 * time.Minute
+
+// sweepOpen builds the dependencies of one run. Tests replace it with fakes.
+var sweepOpen = openSweepDeps
+
+var (
+	sweepRemotePat = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	sweepRepoPat   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+)
+
+type sweepJSON struct {
+	Version      int      `json:"version"`
+	Command      string   `json:"command"`
+	OK           bool     `json:"ok"`
+	DryRun       bool     `json:"dry_run"`
+	Expired      int      `json:"expired"`
+	Released     int      `json:"released"`
+	Rendered     int      `json:"rendered"`
+	Vanished     int      `json:"vanished"`
+	StateWritten bool     `json:"state_written"`
+	Warnings     []string `json:"warnings"`
+}
+
+// runSweep is waggle sweep [--remote <name>] [--repo <owner/repo>] [--dry-run]
+// [--json]. Exit codes: 0 done (warnings allowed), 1 interrupted, 2 usage, 3
+// environment (no token, no remote, listing failed). The token is read from
+// the environment and never printed.
+func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	fs := flag.NewFlagSet("sweep", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	remote := fs.String("remote", "", "git remote name")
+	repo := fs.String("repo", "", "owner/repo")
+	dry := fs.Bool("dry-run", false, "print the plan and write nothing")
+	asJSON := fs.Bool("json", false, "print one JSON object")
+	fail := func(code int, format string, a ...any) int {
+		fmt.Fprintf(stderr, "waggle sweep: %s\n", clean(fmt.Sprintf(format, a...)))
+		return code
+	}
+	if err := fs.Parse(args); err != nil {
+		return fail(exitUsage, "%v", err)
+	}
+	switch {
+	case fs.NArg() > 0:
+		return fail(exitUsage, "takes no arguments")
+	case *remote != "" && !sweepRemotePat.MatchString(*remote):
+		return fail(exitUsage, "--remote must be a plain remote name")
+	case *repo != "" && !sweepRepoPat.MatchString(*repo):
+		return fail(exitUsage, "--repo must be <owner>/<repo>")
+	case getenv("GITHUB_TOKEN") == "":
+		return fail(3, "GITHUB_TOKEN is not set")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, sweepDeadline)
+	defer cancel()
+	deps, err := sweepOpen(ctx, *remote, *dry)
+	if err != nil {
+		return fail(3, "%v", err)
+	}
+	deps.Log = stderr
+	res, err := sweep.Run(ctx, deps, *dry)
+	if ad, ok := deps.Mirror.(*sweepMirror); ok {
+		res.Warnings = append(res.Warnings, ad.warnings...)
+	}
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fail(1, "interrupted")
+		}
+		return fail(3, "git or remote failure; nothing was written")
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(stderr, "waggle sweep: warning: %s\n", clean(w))
+	}
+	if *asJSON {
+		o := sweepJSON{jsonVersion, "sweep", true, *dry, res.Expired, res.Released, res.Rendered, res.Vanished, res.StateWritten, []string{}}
+		for _, w := range res.Warnings {
+			o.Warnings = append(o.Warnings, clean(w))
+		}
+		data, _ := json.Marshal(o)
+		fmt.Fprintf(stdout, "%s\n", data)
+		return 0
+	}
+	verb := ""
+	if *dry {
+		verb = "would "
+	}
+	fmt.Fprintf(stdout, "waggle sweep: %sexpired %d, rendered %d, vanished %d\n", verb, res.Expired, res.Rendered, res.Vanished)
+	return 0
+}
+
+// openSweepDeps wires the store, the hive view, the state ref and the issue
+// mirror of this repository's remote.
+func openSweepDeps(ctx context.Context, remote string, dry bool) (sweep.Deps, error) {
+	root, err := repoRoot("")
+	if err != nil {
+		return sweep.Deps{}, err
+	}
+	if remote == "" {
+		remote = "origin"
+		if cfg, err := config.Load(filepath.Join(root, layout.Config)); err == nil && cfg.Forge.Remote != "" {
+			remote = cfg.Forge.Remote
+		}
+	}
+	now := func() time.Time { return claimNow().UTC().Truncate(time.Second) }
+	st, err := store.New(store.Options{RepoDir: root, Remote: remote, Now: now})
+	if err != nil {
+		return sweep.Deps{}, err
+	}
+	cb, err := comb.NewGitBackend(comb.Options{RepoDir: root, Remote: remote, Now: now})
+	if err != nil {
+		return sweep.Deps{}, err
+	}
+	gs, err := sweep.NewGitState(root, remote, "", nil)
+	if err != nil {
+		return sweep.Deps{}, err
+	}
+	recs := map[string]store.Claim{}
+	m := &sweepMirror{now: now, recs: recs}
+	if !dry {
+		m.ap = mirrorFor(ctx, root, remote)
+	}
+	return sweep.Deps{
+		Claims: &sweepClaims{Store: st, recs: recs},
+		Mirror: m,
+		State:  gs,
+		Now:    now,
+		Hive: func(ctx context.Context) ([]claims.Claim, error) {
+			leases, _, _, err := cb.ClaimsView(ctx)
+			var out []claims.Claim
+			for _, l := range leases {
+				if c, err := claims.HiveClaimOf(l); err == nil {
+					out = append(out, c)
+				}
+			}
+			return out, err
+		},
+	}, nil
+}
+
+// sweepClaims is the store, remembering each listed claim so the mirror can
+// render the release of one the sweep just deleted.
+type sweepClaims struct {
+	*store.Store
+	recs map[string]store.Claim
+}
+
+func (s *sweepClaims) List(ctx context.Context) (store.Snapshot, error) {
+	snap, err := s.Store.List(ctx)
+	for _, c := range snap.Claims {
+		s.recs[c.Key] = c
+	}
+	return snap, err
+}
+
+// sweepMirror adapts mirror.Mirror.Apply to sweep.Mirror. Render is a Claimed
+// event (full state, idempotent) and Clear is a Released event with the log
+// reason, so Apply writes "released" in the sticky comment, removes the label and
+// removes the assignee only when Waggle set it. Merged T-128 has no hive window
+// render and no vanished kind: those two do nothing and add one warning each.
+type sweepMirror struct {
+	ap       mirrorApplier
+	now      func() time.Time
+	recs     map[string]store.Claim
+	warnings []string
+	noted    map[string]bool
+}
+
+func (m *sweepMirror) apply(ctx context.Context, ev mirror.Event) error {
+	if m.ap == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, mirrorTimeout)
+	defer cancel()
+	ev.Now = m.now()
+	if w := m.ap.Apply(ctx, ev).Warnings; len(w) > 0 {
+		return errors.New(w[0])
+	}
+	return nil
+}
+
+func (m *sweepMirror) Render(ctx context.Context, c store.Claim) error {
+	return m.apply(ctx, mirror.Event{Kind: mirror.Claimed, Rec: c.Record, OID: c.OID})
+}
+
+func (m *sweepMirror) Clear(ctx context.Context, key, reason string) error {
+	c, ok := m.recs[key]
+	if !ok {
+		return errors.New("no record to clear")
+	}
+	return m.apply(ctx, mirror.Event{Kind: mirror.Released, Rec: c.Record, OID: c.OID, Reason: reason})
+}
+
+func (m *sweepMirror) RenderHive(context.Context, claims.Claim) error {
+	m.note("hive", "hive window issues are not rendered: the mirror has no operation for them yet")
+	return nil
+}
+
+func (m *sweepMirror) Vanished(context.Context, string, string) error {
+	m.note("vanished", "vanished notices are not rendered: the mirror has no vanished kind yet")
+	return nil
+}
+
+func (m *sweepMirror) note(kind, msg string) {
+	if m.noted == nil {
+		m.noted = map[string]bool{}
+	}
+	if !m.noted[kind] {
+		m.noted[kind] = true
+		m.warnings = append(m.warnings, msg)
+	}
+}
