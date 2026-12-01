@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "gate_run",
+  "source": "release",
   "ticket_id": "T-141",
   "keeper_id": "paulternate",
   "co_keepers": [],
@@ -11,17 +11,17 @@
     "t-141-brief",
     "t-141"
   ],
-  "base_sha": "26680810991b460e57c53066ea4f320721695dc8",
-  "merged_sha": "94a9b84cffd50342daf54ae98d99df2883162496",
-  "merged_at": "2026-12-01T19:51:06Z",
-  "pr_number": 411,
-  "pr_author": "paulternate19",
+  "base_sha": "94a9b84cffd50342daf54ae98d99df2883162496",
+  "merged_sha": "ae1a8fab57eef88e5c8d9d8f4533cfbe033c344c",
+  "merged_at": "2026-12-01T20:10:01Z",
+  "pr_number": 420,
+  "pr_author": "paulternate",
   "head_branch": "t-141-brief",
   "approvers": [
-    "paulternate"
+    "paulternate19"
   ],
   "released_by": "paulternate",
   "status": "merged",
   "incomplete": false,
-  "merge_proof": "binding"
+  "merge_proof": "forge"
 }
