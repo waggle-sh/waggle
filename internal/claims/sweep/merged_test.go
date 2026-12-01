@@ -47,6 +47,99 @@ func TestTaskOf(t *testing.T) {
 	}
 }
 
+// pr is a merged PR naming c, by its holder, from the branch it records.
+func pr(n int, c store.Claim, at time.Time) Merged {
+	return Merged{Number: n, Author: c.Record.Holder, Branch: c.Record.Branch, MergedAt: at, Task: c.Key}
+}
+
+// planned is the keys a plan releases.
+func planned(in Input) (keys []string, reports []Report) {
+	act := Plan(in)
+	for _, r := range act.Release {
+		keys = append(keys, r.Claim.Key)
+	}
+	return keys, act.Reports
+}
+
+func countKind(rs []Report, kind string) (n int) {
+	for _, r := range rs {
+		if r.Kind == kind {
+			n += r.N
+		}
+	}
+	return n
+}
+
+// H1: only the holder's own PR (any letter case) releases, and a two-PR key is
+// not blocked by an earlier PR by someone else (the check runs before the
+// duplicate slot).
+func TestReleaseNeedsHolderAuthor(t *testing.T) {
+	c := mk("AUTH-1", t0.Add(-3*time.Hour), t0.Add(time.Hour))
+	at := t0.Add(-time.Hour)
+	mine, other := pr(1, c, at), pr(2, c, at.Add(time.Minute))
+	mine.Author = "PLANTED-Holder"
+	other.Author = "someone-else"
+	earlierOther := other
+	earlierOther.MergedAt = at.Add(-time.Minute)
+	for _, row := range []struct {
+		name      string
+		merged    []Merged
+		release   bool
+		notHolder int
+	}{
+		{"holder in another case", []Merged{mine}, true, 0},
+		{"anyone else", []Merged{other}, false, 1},
+		{"earlier stranger then holder", []Merged{earlierOther, mine}, true, 1},
+	} {
+		keys, reps := planned(Input{Now: t0, Claims: []store.Claim{c}, Merged: row.merged})
+		if got := len(keys) == 1; got != row.release || countKind(reps, "pr-not-holder") != row.notHolder {
+			t.Errorf("%s: released %v reports %v, want release %v and %d pr-not-holder", row.name, keys, reps, row.release, row.notHolder)
+		}
+	}
+}
+
+// H2: only the PR from the branch the claim records releases; a claim with no
+// recorded branch is never released on merge; an earlier PR from another branch
+// does not block the later right one.
+func TestReleaseNeedsClaimBranch(t *testing.T) {
+	c := mk("PHASE-1", t0.Add(-3*time.Hour), t0.Add(time.Hour))
+	c.Record.Branch = "t-2"
+	at := t0.Add(-time.Hour)
+	one, two := pr(1, c, at.Add(-time.Minute)), pr(2, c, at)
+	one.Branch, two.Branch = "t-1", "t-2"
+	bare := c
+	bare.Record.Branch = ""
+	for _, row := range []struct {
+		name    string
+		claim   store.Claim
+		merged  []Merged
+		release bool
+	}{
+		{"earlier phase branch", c, []Merged{one}, false},
+		{"claim's branch", c, []Merged{two}, true},
+		{"earlier phase then claim's", c, []Merged{one, two}, true},
+		{"no recorded branch", bare, []Merged{pr(3, bare, at)}, false},
+		{"no recorded branch, PR with none", bare, []Merged{{Number: 4, Author: bare.Record.Holder, MergedAt: at, Task: bare.Key}}, false},
+	} {
+		keys, _ := planned(Input{Now: t0, Claims: []store.Claim{row.claim}, Merged: row.merged})
+		if got := len(keys) == 1; got != row.release {
+			t.Errorf("%s: released %v, want %v", row.name, keys, row.release)
+		}
+	}
+}
+
+// H3: a PR whose body names a key held by someone else releases nothing,
+// whatever it says, and is reported.
+func TestEditedBodyReleasesNothing(t *testing.T) {
+	c := mk("VICTIM-1", t0.Add(-3*time.Hour), t0.Add(time.Hour))
+	m := pr(1, c, t0.Add(-time.Hour))
+	m.Author = "attacker"
+	keys, reps := planned(Input{Now: t0, Claims: []store.Claim{c}, Merged: []Merged{m}})
+	if len(keys) != 0 || countKind(reps, "pr-not-holder") != 1 {
+		t.Errorf("released %v reports %v", keys, reps)
+	}
+}
+
 // M2: what a merged PR releases.
 func TestPlanReleaseOnMerge(t *testing.T) {
 	held := mk("HELD-1", t0.Add(-3*time.Hour), t0.Add(time.Hour))
@@ -63,14 +156,14 @@ func TestPlanReleaseOnMerge(t *testing.T) {
 	in := Input{Now: t0, Claims: []store.Claim{held, late, logged, older, gone, hive},
 		Log: []store.LogItem{entry(logged, mergedAt), entry(older, mergedAt.Add(-time.Second))},
 		Merged: []Merged{
-			{Number: 1, Author: "a", MergedAt: mergedAt, Task: held.Key},
-			{Number: 2, Author: "a", MergedAt: mergedAt, Task: late.Key},
-			{Number: 3, Author: "a", MergedAt: mergedAt, Task: logged.Key},
-			{Number: 4, Author: "a", MergedAt: mergedAt, Task: older.Key},
-			{Number: 5, Author: "a", MergedAt: mergedAt, Task: gone.Key},
-			{Number: 6, Author: "a", MergedAt: mergedAt, Task: "ticket-9"},
-			{Number: 7, Author: "a", MergedAt: mergedAt, Task: "bl-unknown-1"},
-			{Number: 8, Author: "a", MergedAt: mergedAt},
+			pr(1, held, mergedAt),
+			pr(2, late, mergedAt),
+			pr(3, logged, mergedAt),
+			pr(4, older, mergedAt),
+			pr(5, gone, mergedAt),
+			{Number: 6, Author: "planted-holder", MergedAt: mergedAt, Task: "ticket-9"},
+			{Number: 7, Author: "planted-holder", MergedAt: mergedAt, Task: "bl-unknown-1"},
+			{Number: 8, Author: "planted-holder", MergedAt: mergedAt},
 		}}
 	act := Plan(in)
 	var got []string
@@ -120,7 +213,7 @@ func TestRunMergedLookback(t *testing.T) {
 		d := f.deps(&bytes.Buffer{})
 		d.Merged = func(_ context.Context, s time.Time) ([]Merged, error) {
 			since = append(since, s)
-			return []Merged{{Number: 3, Author: "planted-holder", MergedAt: t0.Add(-30 * time.Minute), Task: live.Key}}, nil
+			return []Merged{pr(3, live, t0.Add(-30*time.Minute))}, nil
 		}
 		res, err := Run(context.Background(), d, false)
 		want := t0.Add(-2 * time.Hour)
@@ -155,7 +248,7 @@ func TestRunMergedTruncated(t *testing.T) {
 	f, _, live := scenario()
 	d := f.deps(&bytes.Buffer{})
 	d.Merged = func(context.Context, time.Time) ([]Merged, error) {
-		return []Merged{{Number: 3, Author: "planted-holder", MergedAt: t0.Add(-30 * time.Minute), Task: live.Key}}, ErrTruncated
+		return []Merged{pr(3, live, t0.Add(-30*time.Minute))}, ErrTruncated
 	}
 	res, err := Run(context.Background(), d, false)
 	if err != nil || res.Released != 1 || !slices.Equal(res.Warnings, []string{"merged pull request list truncated"}) {

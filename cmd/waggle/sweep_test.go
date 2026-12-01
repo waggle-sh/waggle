@@ -53,7 +53,7 @@ func (f *sweepFake) Write(context.Context, []byte, string) (string, error) {
 func sweepClaim(id string, expires time.Time) store.Claim {
 	key, _ := claims.KeyFor(claims.SourceBacklog, id)
 	ref, _ := claims.RefName(key)
-	r := claims.Record{V: 1, Key: key, Source: claims.SourceBacklog, Task: id, Title: "t", Holder: "someone", Lead: "lead",
+	r := claims.Record{V: 1, Key: key, Source: claims.SourceBacklog, Task: id, Title: "t", Holder: "someone", Branch: "br-" + id, Lead: "lead",
 		ClaimedAt: expires.Add(-2 * time.Hour), RenewedAt: expires.Add(-2 * time.Hour), ExpiresAt: expires}
 	return store.Claim{Key: key, Ref: ref, OID: strings.Repeat("a", 40), Record: r}
 }
@@ -197,7 +197,12 @@ func TestSweepReportsAndMergedRelease(t *testing.T) {
 	sweepMerged = func(context.Context, string, string, string) func(context.Context, time.Time) ([]sweep.Merged, error) {
 		return func(_ context.Context, s time.Time) ([]sweep.Merged, error) {
 			since = s
-			return []sweep.Merged{{Number: 7, Author: "Stranger", MergedAt: sweepT0, Task: "bl-a-1"}}, nil
+			// A stranger's PR on a held key reports and releases nothing; the
+			// holder's own PR from the claim's branch releases.
+			return []sweep.Merged{
+				{Number: 7, Author: "Stranger", Branch: "br-A-1", MergedAt: sweepT0, Task: "bl-a-1"},
+				{Number: 8, Author: "SOMEONE", Branch: "br-A-2", MergedAt: sweepT0, Task: "bl-a-2"},
+			}, nil
 		}
 	}
 	t.Cleanup(func() { sweepMerged = old })
