@@ -11,6 +11,7 @@
 ## 2. Module Boundaries (Directory Leases)
 Define the top-level modules Builders may lease:
 - `cmd/waggle/`: Operator CLI entrypoint
+- `examples/`: Copy-in examples a user installs or runs by hand: the AGENTS.md claims example (T-125), the gate walkthrough, and the sweep timer and service units (T-132, Q-T132-10)
 - `internal/claims/`: Claims layer for Backlog.md, GitHub issues and hive tasks: keys, the claim record, the ref store, task sources and the issue mirror (T-124, T-127)
 - `internal/comb/`: Unified Git ref `CombBackend` implementation
 - `internal/config/`: Parses `.waggle/control/config.yaml` into typed options (T-004)
