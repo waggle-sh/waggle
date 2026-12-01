@@ -132,9 +132,17 @@ func TestUpgradePROpensBumpPR(t *testing.T) {
 		}
 	}
 	msg := commit.args[len(commit.args)-1]
-	want := "Upgrade the Waggle pin to v0.1.1\n\nSigned-off-by: Cfg User <cfg@example.com>\n"
+	want := "Head Keeper: Upgrade the Waggle pin to v0.1.1\n\nSigned-off-by: Cfg User <cfg@example.com>\n"
 	if msg != want {
 		t.Errorf("message = %q; want %q", msg, want)
+	}
+	// U3: the gate's classify (cmd/waggle, package main) is not importable from
+	// here without a lease change, so assert the exact prefix it checks.
+	if !strings.HasPrefix(msg, "Head Keeper: ") {
+		t.Errorf("subject lacks the maintainer prefix the gate checks: %q", msg)
+	}
+	if gh := calls[7].args; !contains(gh, "Upgrade the Waggle pin to v0.1.1") {
+		t.Errorf("PR title is not the plain title: %v", gh)
 	}
 	add := calls[4].args
 	if add[0] != "add" || add[1] != "--" || len(add) < 3 {
@@ -159,6 +167,26 @@ func TestUpgradePROpensBumpPR(t *testing.T) {
 		}
 	}
 	wantLines(t, out.String(), "Opened PR https://github.com/o/r/pull/1")
+}
+
+func TestUpgradePRBodyDecideLine(t *testing.T) {
+	const old = "commit the entry in the same PR"
+	gate, err := decisionText(pinA, pinB, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(gate, old) || !strings.HasSuffix(gate, "The decide entry is not in this PR. After the merge, run: waggle decide --file upgrade-decision.json\n") {
+		t.Errorf("gate-only --pr body:\n%s", gate)
+	}
+	plain, _ := decisionText(pinA, pinB, true, false)
+	if !strings.HasSuffix(plain, "Run: waggle decide --file upgrade-decision.json and commit the entry in the same PR.\n") {
+		t.Errorf("plain gate-only text changed:\n%s", plain)
+	}
+	full, _ := decisionText(pinA, pinB, false, true)
+	fullPlain, _ := decisionText(pinA, pinB, false, false)
+	if full != fullPlain || !strings.HasSuffix(full, "Run: waggle decide --file upgrade-decision.json (same hive PR, Head Keeper or queen after an explicit Keeper answer, T-006 section 8).\n") {
+		t.Errorf("full-hive text changed:\n%s", full)
+	}
 }
 
 func TestUpgradePRSkipsWhenNothingChanged(t *testing.T) {

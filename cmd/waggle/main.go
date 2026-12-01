@@ -69,6 +69,8 @@ func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 		return runTaskRelease(rest, stdout, stderr)
 	case "claims":
 		return runClaims(rest, stdout, stderr)
+	case "sweep":
+		return runSweep(rest, stdout, stderr, getenv)
 	case "next":
 		return runNext(rest, stdout, stderr, getenv)
 	case "scope":
@@ -106,7 +108,7 @@ func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 }
 
 // commandNames lists every subcommand, for "did you mean" hints.
-var commandNames = []string{"init", "decide", "gate", "dispatch", "claim", "claims", "next", "scope", "renew", "release", "force-release", "nectar", "vote", "quorum", "uninstall", "status", "hives", "pace", "upgrade", "doctor", "telemetry", "version", "help"}
+var commandNames = []string{"init", "decide", "gate", "dispatch", "claim", "claims", "sweep", "next", "scope", "renew", "release", "force-release", "nectar", "vote", "quorum", "uninstall", "status", "hives", "pace", "upgrade", "doctor", "telemetry", "version", "help"}
 
 // nearCommand returns the command closest to word within edit distance 2,
 // or "" when none is that close.
@@ -161,6 +163,7 @@ Commands:
   dispatch  Claim a ticket, run a worker in a worktree, check its changes against the claim (waggle dispatch <ticket> --help)
   claim     Claim a task or key: waggle claim <task|key> --dirs <a,b> --gate light|full for a ticket, --paths <a,b> for a key [--json]
   claims    List held claims and directory leases, or check one: waggle claims [--mine] [--check <key>] [--json]
+  sweep     Delete expired claims, re-render their issues and remember what it saw in refs/waggle/sweep-state: waggle sweep [--remote <name>] [--repo <owner/repo>] [--dry-run] [--json]
   next      Print the top task nobody holds, from Backlog.md, GitHub issues and Waggle task files; --claim claims it, trying the next on a lost race: waggle next [--claim] [--source s] [--json]
   scope     Set the paths of your claim on a key, or clear them: waggle scope <key> --paths <a,b> [--json]
   renew     Renew every claim you hold in one push: waggle renew --mine [--ttl <duration>] [--json]

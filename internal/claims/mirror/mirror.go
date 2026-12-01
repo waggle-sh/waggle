@@ -117,13 +117,8 @@ func (m *Mirror) Apply(ctx context.Context, ev Event) Result {
 	if rec.Key == "" || claims.IsHiveKey(rec.Key) {
 		return res
 	}
-	if m.login == "" {
-		l, err := m.api.Login(ctx)
-		if err != nil || l == "" {
-			warn("read the login failed")
-			return res
-		}
-		m.login = l
+	if !m.who(ctx, warn) {
+		return res
 	}
 	n := m.target(ctx, ev, warn)
 	if n == 0 {
@@ -148,7 +143,7 @@ func (m *Mirror) Apply(ctx context.Context, ev Event) Result {
 	switch ev.Kind {
 	case Released, BackedOff:
 		if sticky != nil {
-			m.release(ctx, n, ev, *sticky, warn)
+			m.release(ctx, n, func(s Shown) string { return RenderComment(ev, s) }, *sticky, warn)
 		}
 	case Renewed:
 		if sticky != nil {
@@ -162,6 +157,19 @@ func (m *Mirror) Apply(ctx context.Context, ev Event) Result {
 		m.hold(ctx, n, ev, sticky, warn)
 	}
 	return res
+}
+
+// who reads and caches the writer's login; false means it could not be read.
+func (m *Mirror) who(ctx context.Context, warn func(string)) bool {
+	if m.login == "" {
+		l, err := m.api.Login(ctx)
+		if err != nil || l == "" {
+			warn("read the login failed")
+			return false
+		}
+		m.login = l
+	}
+	return true
 }
 
 // target is the issue to write: the number in the task id of a GitHub claim, or
@@ -262,12 +270,13 @@ func (m *Mirror) hold(ctx context.Context, n int, ev Event, sticky *Comment, war
 
 // release rewrites the sticky as released, removes the label and removes the
 // assignee only when the sticky says Waggle set it. It never creates a sticky.
-func (m *Mirror) release(ctx context.Context, n int, ev Event, sticky Comment, warn func(string)) {
+// render is the text of the sticky for a hidden state line.
+func (m *Mirror) release(ctx context.Context, n int, render func(Shown) string, sticky Comment, warn func(string)) {
 	sh, _ := ParseShown(sticky.Body)
 	// The sticky keeps assigned=<login> until the removal succeeds, so a failed
 	// removal is retried by the next event.
 	edit := func(s Shown) {
-		if m.api.EditIssueComment(ctx, sticky.ID, RenderComment(ev, s)) != nil {
+		if m.api.EditIssueComment(ctx, sticky.ID, render(s)) != nil {
 			warn("edit the comment failed")
 		}
 	}
