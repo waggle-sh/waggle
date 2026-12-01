@@ -508,3 +508,74 @@ func TestReadWindowTask(t *testing.T) {
 		}
 	})
 }
+
+// failRead is a Tree whose Read fails.
+type failRead struct {
+	source.Tree
+	err error
+}
+
+func (f failRead) Read(source.Entry) ([]byte, error) { return nil, f.err }
+
+// C1: the hive branch reads .waggle/hive/tasks/T-<n>.md with no Backlog.md folder.
+func TestReadWindowTaskHive(t *testing.T) {
+	rec := claims.Record{Key: "ticket-7", Task: "T-7"}
+	const file = ".waggle/hive/tasks/T-7.md"
+	doc := func(stage string) string { return "# T-7: The title\n\n- **Stage:** " + stage + "\n\nbody\n" }
+	for _, c := range []struct {
+		name, text string
+		last       bool
+	}{
+		{"backlog", doc("backlog"), false},
+		{"ready", doc("ready"), false},
+		{"in-progress", doc("in-progress"), false},
+		{"done", doc("done"), true},
+		{"unknown stage", doc("finished"), false},
+		{"done with a trailing space", doc("done "), false},
+		{"no stage line", "# T-7: The title\n", false},
+		{"repeated stage", doc("done") + "- **Stage:** done\n", false},
+		{"done then ready", doc("done") + "- **Stage:** ready\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := readWindowTask(source.MapTree{file: c.text}, rec, "o/r")
+			if err != nil || got.Gone || got.Last != c.last || got.Path != file || got.Body != c.text || len(got.References) != 0 {
+				t.Fatalf("%+v %v", got, err)
+			}
+		})
+	}
+	t.Run("title", func(t *testing.T) {
+		for text, want := range map[string]string{
+			doc("ready"): "The title",
+			"```\n# T-7: In a fence\n```\n# T-7: Outside\n- **Stage:** ready\n": "Outside",
+			"~~~~\n# T-7: In a fence\n```\n# T-7: Still in\n~~~~\n# T-7: Out\n": "Out",
+			"# T-8: Other ticket\n# T-7: Second\n":                              "",
+			"# Plain\n":                                                         "",
+		} {
+			if got, err := readWindowTask(source.MapTree{file: text}, rec, "o/r"); err != nil || got.Title != want {
+				t.Fatalf("%q: title %q %v", text, got.Title, err)
+			}
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		for name, tree := range map[string]source.MapTree{
+			"no tasks dir": {"README.md": "x"},
+			"other task":   {".waggle/hive/tasks/T-8.md": doc("ready")},
+		} {
+			if got, err := readWindowTask(tree, rec, "o/r"); err != nil || !got.Gone {
+				t.Fatalf("%s: %+v %v", name, got, err)
+			}
+		}
+	})
+	t.Run("errors are not gone", func(t *testing.T) {
+		boom := errors.New("boom")
+		tree := source.MapTree{file: doc("done")}
+		for name, tr := range map[string]source.Tree{
+			"readdir": failDir{Tree: tree, dir: ".waggle/hive/tasks", err: boom},
+			"read":    failRead{Tree: tree, err: boom},
+		} {
+			if got, err := readWindowTask(tr, rec, "o/r"); !errors.Is(err, boom) || got.Gone || got.Last {
+				t.Fatalf("%s: %+v %v", name, got, err)
+			}
+		}
+	})
+}
