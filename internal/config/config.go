@@ -79,6 +79,8 @@ type Config struct {
 	// Telemetry is the top-level telemetry: section (T-105). An older build
 	// ignores the whole section.
 	Telemetry TelemetryConfig
+	// Governance is the governance: block (T-141); zero when absent.
+	Governance GovernanceConfig
 }
 
 // TelemetryConfig is the telemetry: section (docs/telemetry.md).
@@ -362,6 +364,10 @@ func Parse(data []byte) (*Config, error) {
 				return nil, err
 			}
 		}
+	}
+
+	if c.Governance, err = parseGovernance(tree); err != nil {
+		return nil, err
 	}
 
 	if err := validate(c, lines); err != nil {
