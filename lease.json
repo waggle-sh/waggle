@@ -8,10 +8,11 @@
     "cmd/waggle/main.go",
     "cmd/waggle/sweep.go",
     "cmd/waggle/sweep_test.go",
-    "internal/claims/sweep"
+    "internal/claims/sweep",
+    "site/content/cli.md"
   ],
-  "claimed_at": "2026-12-01T16:01:13Z",
-  "expires_at": "2026-12-04T16:01:13Z",
+  "claimed_at": "2026-12-01T16:37:59Z",
+  "expires_at": "2026-12-04T16:37:59Z",
   "branches": [
     "t-132",
     "t-132b",
