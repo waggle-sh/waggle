@@ -268,6 +268,8 @@ func TestNextSelectTable(t *testing.T) {
 		{nxTask("ticket-20", "hive"), ""},
 		{nxTask("ticket-21", "hive", "src/x/y"), "overlap"}, // a hive task with paths is skipped like any other
 		{longIDTask(250), "bad_task"},
+		{longIDTask(claims.MaxTaskBytes), ""},
+		{longIDTask(claims.MaxTaskBytes + 1), "bad_task"},
 	}
 	var tasks []source.Task
 	for _, r := range rows {
@@ -806,7 +808,7 @@ func TestNextBackOffReleaseFailsWarns(t *testing.T) {
 	nxIssues(t, nil, forge.Issue{Number: 1, Title: "One", Body: "Paths: src/q", Labels: []string{"priority: p0"}, CreatedAt: f.base})
 	rig()
 	exit, out, errb := clRun(nxVerb(nxTokens), "--claim", "--owner", "alice", "--repo", f.clone(t))
-	if exit != 0 || !strings.Contains(out, "claimed bl-back-1 for alice") || !strings.Contains(errb, warn) {
+	if exit != 0 || !strings.Contains(out, "claimed bl-back-1 for alice") || !strings.Contains(errb, warn) || !strings.Contains(errb, "waggle next: tried gh-1: overlap\n") {
 		t.Errorf("text: %d %q %q", exit, out, errb)
 	}
 }
