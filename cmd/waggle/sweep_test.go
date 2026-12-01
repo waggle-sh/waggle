@@ -162,11 +162,76 @@ func TestSweepMirrorAdapter(t *testing.T) {
 		rec.events[1].Reason != claims.ReasonExpired || rec.events[1].OID != c.OID || !rec.events[1].Now.Equal(sweepT0) {
 		t.Fatalf("events %+v", rec.events)
 	}
-	for i := 0; i < 3; i++ {
-		_ = m.RenderHive(ctx, claims.Claim{Key: "ticket-9"})
-		_ = m.Vanished(ctx, c.Key, c.OID)
+}
+
+type sweepHiveRec struct {
+	sweepApplyRec
+	hive     []claims.Claim
+	vanished [][2]string
+	nows     []time.Time
+	res      mirror.Result
+}
+
+func (r *sweepHiveRec) RenderHive(_ context.Context, c claims.Claim, now time.Time) mirror.Result {
+	r.hive = append(r.hive, c)
+	r.nows = append(r.nows, now)
+	return r.res
+}
+
+func (r *sweepHiveRec) Vanished(_ context.Context, key, oid string, now time.Time) mirror.Result {
+	r.vanished = append(r.vanished, [2]string{key, oid})
+	r.nows = append(r.nows, now)
+	return r.res
+}
+
+func TestSweepMirrorHiveReachesMirror(t *testing.T) {
+	rec := &sweepHiveRec{}
+	m := &sweepMirror{ap: rec, now: func() time.Time { return sweepT0 }}
+	ctx := context.Background()
+	if err := m.RenderHive(ctx, claims.Claim{Key: "ticket-9"}); err != nil {
+		t.Fatal(err)
 	}
-	if len(rec.events) != 2 || len(m.warnings) != 2 {
-		t.Fatalf("no-ops wrote %d events and %d warnings", len(rec.events)-2, len(m.warnings))
+	if err := m.Vanished(ctx, "ticket-9", "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.hive) != 1 || rec.hive[0].Key != "ticket-9" || len(rec.vanished) != 1 || rec.vanished[0] != [2]string{"ticket-9", "abc123"} {
+		t.Fatalf("hive %+v vanished %+v", rec.hive, rec.vanished)
+	}
+	if len(rec.nows) != 2 || !rec.nows[0].Equal(sweepT0) || !rec.nows[1].Equal(sweepT0) || len(rec.events) != 0 {
+		t.Fatalf("nows %v events %v", rec.nows, rec.events)
+	}
+}
+
+func TestSweepMirrorHiveWarningIsError(t *testing.T) {
+	rec := &sweepHiveRec{res: mirror.Result{Warnings: []string{"first", "second"}}}
+	m := &sweepMirror{ap: rec, now: func() time.Time { return sweepT0 }}
+	ctx := context.Background()
+	if err := m.RenderHive(ctx, claims.Claim{Key: "ticket-9"}); err == nil || err.Error() != "first" {
+		t.Fatalf("RenderHive error %v", err)
+	}
+	if err := m.Vanished(ctx, "ticket-9", "abc123"); err == nil || err.Error() != "first" {
+		t.Fatalf("Vanished error %v", err)
+	}
+}
+
+func TestSweepMirrorHiveWithoutMethodsIsSilent(t *testing.T) {
+	rec := &sweepApplyRec{}
+	ctx := context.Background()
+	for _, m := range []*sweepMirror{
+		{ap: rec, now: func() time.Time { return sweepT0 }},
+		{now: func() time.Time { return sweepT0 }},
+	} {
+		if err := m.RenderHive(ctx, claims.Claim{Key: "ticket-9"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Vanished(ctx, "ticket-9", "abc123"); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.warnings) != 0 {
+			t.Fatalf("warnings %v", m.warnings)
+		}
+	}
+	if len(rec.events) != 0 {
+		t.Fatalf("events %v", rec.events)
 	}
 }

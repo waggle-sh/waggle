@@ -183,14 +183,14 @@ func (s *sweepClaims) List(ctx context.Context) (store.Snapshot, error) {
 // sweepMirror adapts mirror.Mirror.Apply to sweep.Mirror. Render is a Claimed
 // event (full state, idempotent) and Clear is a Released event with the log
 // reason, so Apply writes "released" in the sticky comment, removes the label and
-// removes the assignee only when Waggle set it. Merged T-128 has no hive window
-// render and no vanished kind: those two do nothing and add one warning each.
+// removes the assignee only when Waggle set it. RenderHive and Vanished call the
+// mirror when the applier has those methods (T-150) and are silent no-ops when it
+// does not; a Result warning becomes the returned error.
 type sweepMirror struct {
 	ap       mirrorApplier
 	now      func() time.Time
 	recs     map[string]store.Claim
 	warnings []string
-	noted    map[string]bool
 }
 
 func (m *sweepMirror) apply(ctx context.Context, ev mirror.Event) error {
@@ -218,22 +218,36 @@ func (m *sweepMirror) Clear(ctx context.Context, key, reason string) error {
 	return m.apply(ctx, mirror.Event{Kind: mirror.Released, Rec: c.Record, OID: c.OID, Reason: reason})
 }
 
-func (m *sweepMirror) RenderHive(context.Context, claims.Claim) error {
-	m.note("hive", "hive window issues are not rendered: the mirror has no operation for them yet")
+// hiveMirror is the part of the mirror a sweep needs for hive windows and
+// vanished notices. mirrorApplier has only Apply, so it is reached by assertion.
+type hiveMirror interface {
+	RenderHive(ctx context.Context, c claims.Claim, now time.Time) mirror.Result
+	Vanished(ctx context.Context, key, lastOID string, now time.Time) mirror.Result
+}
+
+// hive runs call under mirrorTimeout when the applier has the hive methods. A nil
+// applier, or one without them, is a silent no-op.
+func (m *sweepMirror) hive(ctx context.Context, call func(context.Context, hiveMirror, time.Time) mirror.Result) error {
+	hm, ok := m.ap.(hiveMirror)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, mirrorTimeout)
+	defer cancel()
+	if w := call(ctx, hm, m.now()).Warnings; len(w) > 0 {
+		return errors.New(w[0])
+	}
 	return nil
 }
 
-func (m *sweepMirror) Vanished(context.Context, string, string) error {
-	m.note("vanished", "vanished notices are not rendered: the mirror has no vanished kind yet")
-	return nil
+func (m *sweepMirror) RenderHive(ctx context.Context, c claims.Claim) error {
+	return m.hive(ctx, func(ctx context.Context, hm hiveMirror, now time.Time) mirror.Result {
+		return hm.RenderHive(ctx, c, now)
+	})
 }
 
-func (m *sweepMirror) note(kind, msg string) {
-	if m.noted == nil {
-		m.noted = map[string]bool{}
-	}
-	if !m.noted[kind] {
-		m.noted[kind] = true
-		m.warnings = append(m.warnings, msg)
-	}
+func (m *sweepMirror) Vanished(ctx context.Context, key, lastOID string) error {
+	return m.hive(ctx, func(ctx context.Context, hm hiveMirror, now time.Time) mirror.Result {
+		return hm.Vanished(ctx, key, lastOID, now)
+	})
 }
