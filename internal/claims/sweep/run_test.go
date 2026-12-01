@@ -168,6 +168,25 @@ func TestRunCancelledWritesNoState(t *testing.T) {
 	}
 }
 
+// R1: a Release that succeeded just as the context ended is still counted and
+// printed (every deletion writes one line); the mirror is not touched.
+func TestRunReleaseSucceedsAsContextEnds(t *testing.T) {
+	f, exp, _ := scenario()
+	ctx, cancel := context.WithCancel(context.Background())
+	f.onRel = cancel
+	var log bytes.Buffer
+	res, err := Run(ctx, f.deps(&log), false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+	if res.Expired != 1 || !strings.HasPrefix(log.String(), "expired "+exp.Key+" ") {
+		t.Fatalf("expired %d, log %q", res.Expired, log.String())
+	}
+	if slices.Contains(f.calls, "clear:"+exp.Key+":expired") {
+		t.Fatalf("cleared after cancel: %v", f.calls)
+	}
+}
+
 func TestRunDryRunWritesNothing(t *testing.T) {
 	f, exp, _ := scenario()
 	var log bytes.Buffer

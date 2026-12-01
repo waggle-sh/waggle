@@ -81,6 +81,72 @@ func runSweepCmd(args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errb.String()
 }
 
+// useSweepRemote makes the remote of the clone point at repo ("" for none) and
+// counts the lookups.
+func useSweepRemote(t *testing.T, repo string) *int {
+	t.Helper()
+	n := new(int)
+	old := sweepRemoteRepo
+	sweepRemoteRepo = func(context.Context, string) string { *n++; return repo }
+	t.Cleanup(func() { sweepRemoteRepo = old })
+	return n
+}
+
+func runSweepEnv(env map[string]string, args ...string) (code int, stdout, stderr string) {
+	var out, errb bytes.Buffer
+	env["GITHUB_TOKEN"] = sweepToken
+	code = runMain(append([]string{"sweep"}, args...), strings.NewReader(""), &out, &errb, func(k string) string { return env[k] })
+	return code, out.String(), errb.String()
+}
+
+func TestSweepWantedRepository(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remote string
+		env    map[string]string
+		args   []string
+		code   int
+	}{
+		{"flag matches", "Owner/X", nil, []string{"--repo", "owner/x"}, 0},
+		{"flag differs", "other/y", nil, []string{"--repo", "owner/x"}, 3},
+		{"flag, remote not github", "", nil, []string{"--repo", "owner/x"}, 3},
+		{"env used when flag empty, matches", "owner/x", map[string]string{"GITHUB_REPOSITORY": "owner/x"}, nil, 0},
+		{"env used when flag empty, differs", "other/y", map[string]string{"GITHUB_REPOSITORY": "owner/x"}, nil, 3},
+		{"flag wins over env, matches", "owner/x", map[string]string{"GITHUB_REPOSITORY": "other/y"}, []string{"--repo", "owner/x"}, 0},
+		{"flag wins over env, differs", "other/y", map[string]string{"GITHUB_REPOSITORY": "other/y"}, []string{"--repo", "owner/x"}, 3},
+		{"bad env", "owner/x", map[string]string{"GITHUB_REPOSITORY": "not a repo"}, nil, 3},
+		{"neither set", "", nil, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, opened := useSweepFake(t)
+			lookups := useSweepRemote(t, tc.remote)
+			env := map[string]string{}
+			for k, v := range tc.env {
+				env[k] = v
+			}
+			code, stdout, stderr := runSweepEnv(env, tc.args...)
+			if code != tc.code {
+				t.Fatalf("exit %d, want %d: %s", code, tc.code, stderr)
+			}
+			if tc.code == 3 {
+				if *opened != 0 || len(f.writes) != 0 {
+					t.Fatalf("opened %d, writes %v", *opened, f.writes)
+				}
+				if msg := stdout + stderr; strings.Contains(msg, sweepToken) || strings.Contains(msg, "other/y") || strings.Contains(msg, "github.com") {
+					t.Fatalf("message names a URL or token: %q", msg)
+				}
+			} else if tc.args != nil || tc.env != nil {
+				if *opened != 1 || *lookups != 1 {
+					t.Fatalf("opened %d, lookups %d", *opened, *lookups)
+				}
+			}
+			if tc.code == 0 && tc.args == nil && tc.env == nil && *lookups != 0 {
+				t.Fatal("looked up the remote with no wanted repository")
+			}
+		})
+	}
+}
+
 func TestSweepUsageErrors(t *testing.T) {
 	_, opened := useSweepFake(t)
 	for _, args := range [][]string{{"--remote", "-x"}, {"--repo", "a", "b"}, {"--repo", "a b/c"}, {"--bogus"}, {"extra"}} {
@@ -226,9 +292,6 @@ func TestSweepMirrorHiveWithoutMethodsIsSilent(t *testing.T) {
 		}
 		if err := m.Vanished(ctx, "ticket-9", "abc123"); err != nil {
 			t.Fatal(err)
-		}
-		if len(m.warnings) != 0 {
-			t.Fatalf("warnings %v", m.warnings)
 		}
 	}
 	if len(rec.events) != 0 {

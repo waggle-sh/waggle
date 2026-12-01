@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -81,15 +83,23 @@ func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, sweepDeadline)
 	defer cancel()
+	want := *repo
+	if want == "" {
+		if want = getenv("GITHUB_REPOSITORY"); want != "" && !sweepRepoPat.MatchString(want) {
+			return fail(3, "GITHUB_REPOSITORY must be <owner>/<repo>")
+		}
+	}
+	if want != "" {
+		if got := sweepRemoteRepo(ctx, *remote); got == "" || !strings.EqualFold(got, want) {
+			return fail(3, "the remote is not the wanted GitHub repository")
+		}
+	}
 	deps, err := sweepOpen(ctx, *remote, *dry)
 	if err != nil {
 		return fail(3, "%v", err)
 	}
 	deps.Log = stderr
 	res, err := sweep.Run(ctx, deps, *dry)
-	if ad, ok := deps.Mirror.(*sweepMirror); ok {
-		res.Warnings = append(res.Warnings, ad.warnings...)
-	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return fail(1, "interrupted")
@@ -116,6 +126,36 @@ func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	return 0
 }
 
+// sweepRemoteName is the remote to use: the flag, else forge.remote of the
+// config, else origin.
+func sweepRemoteName(root, remote string) string {
+	if remote != "" {
+		return remote
+	}
+	if cfg, err := config.Load(filepath.Join(root, layout.Config)); err == nil && cfg.Forge.Remote != "" {
+		return cfg.Forge.Remote
+	}
+	return "origin"
+}
+
+// sweepRemoteRepo returns the owner/repo of the remote's github.com URL, read the
+// way headTasks reads it, or "" when there is no repository, no remote or the URL
+// is not github.com. Tests replace it.
+var sweepRemoteRepo = func(ctx context.Context, remote string) string {
+	root, err := repoRoot("")
+	if err != nil {
+		return ""
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "remote", "get-url", sweepRemoteName(root, remote)).Output()
+	if err != nil {
+		return ""
+	}
+	if m := githubRepoURL.FindStringSubmatch(strings.TrimSpace(string(out))); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // openSweepDeps wires the store, the hive view, the state ref and the issue
 // mirror of this repository's remote.
 func openSweepDeps(ctx context.Context, remote string, dry bool) (sweep.Deps, error) {
@@ -123,12 +163,7 @@ func openSweepDeps(ctx context.Context, remote string, dry bool) (sweep.Deps, er
 	if err != nil {
 		return sweep.Deps{}, err
 	}
-	if remote == "" {
-		remote = "origin"
-		if cfg, err := config.Load(filepath.Join(root, layout.Config)); err == nil && cfg.Forge.Remote != "" {
-			remote = cfg.Forge.Remote
-		}
-	}
+	remote = sweepRemoteName(root, remote)
 	now := func() time.Time { return claimNow().UTC().Truncate(time.Second) }
 	st, err := store.New(store.Options{RepoDir: root, Remote: remote, Now: now})
 	if err != nil {
@@ -187,10 +222,9 @@ func (s *sweepClaims) List(ctx context.Context) (store.Snapshot, error) {
 // mirror when the applier has those methods (T-150) and are silent no-ops when it
 // does not; a Result warning becomes the returned error.
 type sweepMirror struct {
-	ap       mirrorApplier
-	now      func() time.Time
-	recs     map[string]store.Claim
-	warnings []string
+	ap   mirrorApplier
+	now  func() time.Time
+	recs map[string]store.Claim
 }
 
 func (m *sweepMirror) apply(ctx context.Context, ev mirror.Event) error {
@@ -224,6 +258,9 @@ type hiveMirror interface {
 	RenderHive(ctx context.Context, c claims.Claim, now time.Time) mirror.Result
 	Vanished(ctx context.Context, key, lastOID string, now time.Time) mirror.Result
 }
+
+// A signature drift in the mirror fails the build instead of silencing hive work.
+var _ hiveMirror = (*mirror.Mirror)(nil)
 
 // hive runs call under mirrorTimeout when the applier has the hive methods. A nil
 // applier, or one without them, is a silent no-op.

@@ -137,17 +137,23 @@ func Run(ctx context.Context, d Deps, dry bool) (Result, error) {
 		}
 		err := d.Claims.Release(ctx, c, "sweep", claims.ReasonExpired)
 		switch {
+		case err == nil:
+			// Succeeded: counted and printed below even if the context
+			// ended just after the deletion.
 		case ctx.Err() != nil:
 			return res, ctx.Err()
 		case errors.Is(err, store.ErrLost):
 			fmt.Fprintf(out, "skipped, moved %s\n", c.Key)
 			continue
-		case err != nil:
+		default:
 			warn("expire %s failed", c.Key)
 			continue
 		}
 		res.Expired++
 		fmt.Fprintf(out, "expired %s %s held-for %s\n", c.Key, short(c.OID), max(0, now.Sub(c.Record.ClaimedAt)).Truncate(time.Second))
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		if err := d.Mirror.Clear(ctx, c.Key, claims.ReasonExpired); err != nil {
 			warn("clear %s failed", c.Key)
 		}
