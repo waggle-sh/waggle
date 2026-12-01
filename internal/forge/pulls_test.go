@@ -4,8 +4,10 @@ package forge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,38 +18,64 @@ import (
 
 var pullSince = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
-// pullNode renders one closed pull request; merged false leaves merged_at null.
-func pullNode(n int, merged bool, mergedAt, updatedAt time.Time, body string) string {
-	m := "null"
-	if merged {
-		m = fmt.Sprintf("%q", mergedAt.Format(time.RFC3339))
-	}
-	return fmt.Sprintf(`{"number":%d,"merged_at":%s,"updated_at":%q,"body":%q,"user":{"login":"alice"}}`,
-		n, m, updatedAt.Format(time.RFC3339), body)
+// pullNode renders one merged pull request node.
+func pullNode(n int, mergedAt, updatedAt time.Time, body string) string {
+	b, _ := json.Marshal(body)
+	return fmt.Sprintf(`{"number":%d,"mergedAt":%q,"updatedAt":%q,"body":%s,"author":{"login":"alice"}}`,
+		n, mergedAt.Format(time.RFC3339), updatedAt.Format(time.RFC3339), b)
 }
 
-// pullServer answers each page with the given JSON array and records the
-// request URIs.
-func pullServer(t *testing.T, pages ...string) (*httptest.Server, *[]string) {
+// pullPage renders one GraphQL reply; next is the end cursor, "" for the last page.
+func pullPage(next string, nodes ...string) string {
+	pi := `{"hasNextPage":false,"endCursor":null}`
+	if next != "" {
+		pi = fmt.Sprintf(`{"hasNextPage":true,"endCursor":%q}`, next)
+	}
+	return fmt.Sprintf(`{"data":{"repository":{"pullRequests":{"pageInfo":%s,"nodes":[%s]}}}}`, pi, strings.Join(nodes, ","))
+}
+
+type pullReq struct {
+	Query     string `json:"query"`
+	Variables struct {
+		Owner  string  `json:"owner"`
+		Name   string  `json:"name"`
+		Cursor *string `json:"cursor"`
+	} `json:"variables"`
+}
+
+// pullServer answers request k (from 1) with reply(k) and records the decoded
+// request bodies. A POST to another path or without the bearer token is a 599.
+func pullServer(t *testing.T, status int, reply func(k int) string) (*httptest.Server, *[]pullReq) {
 	t.Helper()
 	var mu sync.Mutex
-	var seen []string
+	var seen []pullReq
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var pr pullReq
+		_ = json.Unmarshal(b, &pr)
 		mu.Lock()
-		seen = append(seen, r.URL.RequestURI())
-		n := len(seen)
+		seen = append(seen, pr)
+		k := len(seen)
 		mu.Unlock()
-		if n > len(pages) {
-			w.WriteHeader(500)
+		if r.Method != "POST" || r.URL.Path != "/graphql" || r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(599)
 			return
 		}
-		fmt.Fprint(w, pages[n-1])
+		w.WriteHeader(status)
+		fmt.Fprint(w, reply(k))
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &seen
 }
 
-func pageOf(nodes ...string) string { return "[" + strings.Join(nodes, ",") + "]" }
+func pagesOf(pages ...string) func(int) string {
+	return func(k int) string {
+		if k > len(pages) {
+			return `{"errors":[{"message":"no more"}]}`
+		}
+		return pages[k-1]
+	}
+}
 
 func listerFor(t *testing.T, srv *httptest.Server) PullLister {
 	t.Helper()
@@ -58,68 +86,78 @@ func listerFor(t *testing.T, srv *httptest.Server) PullLister {
 	return l
 }
 
-// M4: pages of 100 and 40 give the merged ones among them in order, and the
-// first request is exactly the documented path.
+// M4: pages of 2 give the merged ones in order; the query selects exactly the
+// documented fields, states MERGED, newest update first, first: 2; the cursor
+// of one page is the after of the next.
 func TestMergedSincePages(t *testing.T) {
-	fresh := pullSince.Add(time.Hour)
-	var p1, p2 []string
-	for i := 1; i <= 100; i++ {
-		p1 = append(p1, pullNode(i, i%2 == 0, fresh, fresh, ""))
-	}
-	for i := 101; i <= 140; i++ {
-		p2 = append(p2, pullNode(i, true, fresh, fresh, ""))
-	}
-	srv, seen := pullServer(t, pageOf(p1...), pageOf(p2...))
+	fresh, old := pullSince.Add(time.Hour), pullSince.Add(-time.Hour)
+	srv, seen := pullServer(t, 200, pagesOf(
+		pullPage("c1", pullNode(1, fresh, fresh, ""), pullNode(2, old, fresh, "")),
+		pullPage("", pullNode(3, fresh, fresh, "Waggle-Task: bl-a-1")),
+	))
 	got, err := listerFor(t, srv).MergedSince(context.Background(), pullSince)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Pulls) != 50+40 || got.Truncated {
+	if len(got.Pulls) != 2 || got.Truncated {
 		t.Fatalf("got %d pulls, truncated %v", len(got.Pulls), got.Truncated)
 	}
-	if got.Pulls[0].Number != 2 || got.Pulls[49].Number != 100 || got.Pulls[50].Number != 101 || got.Pulls[0].Author != "alice" {
-		t.Errorf("order or author wrong: %+v %+v %+v", got.Pulls[0], got.Pulls[49], got.Pulls[50])
+	if got.Pulls[0].Number != 1 || got.Pulls[1].Number != 3 || got.Pulls[0].Author != "alice" ||
+		!got.Pulls[0].MergedAt.Equal(fresh) || got.Pulls[1].Body != "Waggle-Task: bl-a-1" {
+		t.Errorf("order or fields wrong: %+v", got.Pulls)
 	}
-	want := "/repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1"
-	if len(*seen) != 2 || (*seen)[0] != want {
-		t.Errorf("requests = %q", *seen)
+	if len(*seen) != 2 {
+		t.Fatalf("requests = %d", len(*seen))
+	}
+	q := (*seen)[0].Query
+	for _, want := range []string{
+		"repository(owner: $owner, name: $name)",
+		"pullRequests(states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}, first: 2, after: $cursor)",
+		"pageInfo { hasNextPage endCursor }",
+		"nodes { number mergedAt updatedAt body author { login } }",
+	} {
+		if !strings.Contains(q, want) {
+			t.Errorf("query lacks %q:\n%s", want, q)
+		}
+	}
+	if q != pullsQuery || pullPageSize != 2 {
+		t.Errorf("query is not the one built from pullPageSize")
+	}
+	v0, v1 := (*seen)[0].Variables, (*seen)[1].Variables
+	if v0.Owner != "o" || v0.Name != "r" || v0.Cursor != nil || v1.Cursor == nil || *v1.Cursor != "c1" {
+		t.Errorf("variables = %+v then %+v", v0, v1)
 	}
 }
 
-// Paging stops at a page that ends before since, and a PR merged before since
-// is left out.
+// Paging stops at a page whose last node was updated before since, even with a
+// next page, and a PR merged before since is left out.
 func TestMergedSinceStopsAtOldPage(t *testing.T) {
 	fresh, old := pullSince.Add(time.Hour), pullSince.Add(-time.Hour)
-	var p1 []string
-	for i := 1; i <= 99; i++ {
-		p1 = append(p1, pullNode(i, true, fresh, fresh, ""))
-	}
-	p1 = append(p1, pullNode(100, true, old, old, ""))
-	srv, seen := pullServer(t, pageOf(p1...), pageOf(pullNode(200, true, fresh, fresh, "")))
+	srv, seen := pullServer(t, 200, pagesOf(
+		pullPage("c1", pullNode(1, fresh, fresh, ""), pullNode(2, old, old, "")),
+		pullPage("", pullNode(3, fresh, fresh, "")),
+	))
 	got, err := listerFor(t, srv).MergedSince(context.Background(), pullSince)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Pulls) != 99 || got.Truncated || len(*seen) != 1 {
-		t.Errorf("pulls %d truncated %v requests %d", len(got.Pulls), got.Truncated, len(*seen))
+	if len(got.Pulls) != 1 || got.Pulls[0].Number != 1 || got.Truncated || len(*seen) != 1 {
+		t.Errorf("pulls %+v truncated %v requests %d", got.Pulls, got.Truncated, len(*seen))
 	}
 }
 
-// Five full pages give Truncated and no sixth request; the body is cut.
+// Fifty full pages give Truncated and no 51st request; the body is cut.
 func TestMergedSinceTruncatedAndBodyCut(t *testing.T) {
 	fresh := pullSince.Add(time.Hour)
 	long := strings.Repeat("a", 5000)
-	var page []string
-	for i := 1; i <= 100; i++ {
-		page = append(page, pullNode(i, true, fresh, fresh, long))
-	}
-	p := pageOf(page...)
-	srv, seen := pullServer(t, p, p, p, p, p, p)
+	srv, seen := pullServer(t, 200, func(k int) string {
+		return pullPage(fmt.Sprintf("c%d", k), pullNode(2*k-1, fresh, fresh, long), pullNode(2*k, fresh, fresh, long))
+	})
 	got, err := listerFor(t, srv).MergedSince(context.Background(), pullSince)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Truncated || len(*seen) != 5 || len(got.Pulls) != 500 {
+	if !got.Truncated || len(*seen) != 50 || len(got.Pulls) != 100 {
 		t.Fatalf("truncated %v requests %d pulls %d", got.Truncated, len(*seen), len(got.Pulls))
 	}
 	if len(got.Pulls[0].Body) != 4096 {
@@ -127,10 +165,57 @@ func TestMergedSinceTruncatedAndBodyCut(t *testing.T) {
 	}
 }
 
-func TestMergedSinceFailure(t *testing.T) {
-	srv, _ := pullServer(t)
-	if _, err := listerFor(t, srv).MergedSince(context.Background(), pullSince); err == nil || strings.Contains(err.Error(), "tok") {
-		t.Errorf("err = %v; want an error without the token", err)
+func TestCutBodyKeepsCharacters(t *testing.T) {
+	s := strings.Repeat("a", 4095) + "é" // the 2-byte é straddles the cut
+	if got := cutBody(s); got != strings.Repeat("a", 4095) {
+		t.Errorf("cut body has %d bytes", len(got))
+	}
+}
+
+// M4b: the worst-case page, 2 bodies of 65536 characters that all encode as
+// 6-byte escapes, plus the wrapper, fits maxBody, and page size 3 would not.
+func TestPullPageFitsCap(t *testing.T) {
+	if worst := pullPageSize*commentBodyMax*commentJSONWorst + commentPageWrapper; worst > maxBody {
+		t.Fatalf("worst page %d bytes over maxBody %d", worst, maxBody)
+	}
+	if worst := 3*commentBodyMax*commentJSONWorst + commentPageWrapper; worst <= maxBody {
+		t.Fatalf("page size 3 would fit (%d bytes), so the cap test proves nothing", worst)
+	}
+	fresh := pullSince.Add(time.Hour)
+	body := strings.Repeat(`\u0001`, commentBodyMax) // 6 bytes each on the wire
+	node := fmt.Sprintf(`{"number":%%d,"mergedAt":%q,"updatedAt":%q,"body":"%s","author":{"login":"alice"}}`,
+		fresh.Format(time.RFC3339), fresh.Format(time.RFC3339), body)
+	var nodes []string
+	for i := 1; i <= pullPageSize; i++ {
+		nodes = append(nodes, fmt.Sprintf(node, i))
+	}
+	reply := pullPage("", nodes...)
+	if len(reply) > maxBody || len(reply) <= pullPageSize*commentBodyMax*commentJSONWorst {
+		t.Fatalf("reply is %d bytes", len(reply))
+	}
+	srv, _ := pullServer(t, 200, pagesOf(reply))
+	got, err := listerFor(t, srv).MergedSince(context.Background(), pullSince)
+	if err != nil || len(got.Pulls) != pullPageSize || len(got.Pulls[0].Body) != pullBodyMax {
+		t.Fatalf("pulls %d err %v", len(got.Pulls), err)
+	}
+}
+
+func TestMergedSinceFailures(t *testing.T) {
+	cases := map[string]struct {
+		status int
+		reply  string
+	}{
+		"http status":    {500, `{"message":"boom tok"}`},
+		"graphql errors": {200, `{"errors":[{"message":"x tok"}],"data":null}`},
+		"no repository":  {200, `{"data":{"repository":null}}`},
+		"bad cursor":     {200, pullPage(strings.Repeat("c", maxCursorSize), pullNode(1, pullSince.Add(time.Hour), pullSince.Add(time.Hour), ""))},
+	}
+	for name, c := range cases {
+		srv, _ := pullServer(t, c.status, pagesOf(c.reply))
+		_, err := listerFor(t, srv).MergedSince(context.Background(), pullSince)
+		if err == nil || strings.Contains(err.Error(), "tok") {
+			t.Errorf("%s: err = %v; want an error without the token or GitHub text", name, err)
+		}
 	}
 }
 

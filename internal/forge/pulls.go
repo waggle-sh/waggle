@@ -4,18 +4,35 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
+// pullPageSize is how many pull request bodies one GraphQL page requests.
+// GitHub caps a body at commentBodyMax characters, and JSON may encode each
+// character as a 6-byte \uXXXX escape. One page plus commentPageWrapper must
+// stay within maxBody (github_transport.go), as for comments. At most
+// pullMaxPages pages are read; past that the list is Truncated.
 const (
-	pullPages    = 5
-	pullPageSize = 100
+	pullPageSize = 2
+	pullMaxPages = 50
 	// pullBodyMax is the longest PR body kept; the rest is cut.
 	pullBodyMax = 4096
 )
+
+// pullsQuery is built from pullPageSize so the request and the cap test cannot
+// drift.
+var pullsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}, first: %d, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number mergedAt updatedAt body author { login } }
+    }
+  }
+}`, pullPageSize)
 
 // PullSummary is a merged pull request as the sweep reads it. Body is cut to
 // 4096 bytes.
@@ -39,41 +56,86 @@ type PullLister interface {
 	MergedSince(ctx context.Context, since time.Time) (PullList, error)
 }
 
-// listedPull is the part of a closed pull request object read here.
-type listedPull struct {
-	Number    int        `json:"number"`
-	MergedAt  *time.Time `json:"merged_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
-	Body      string     `json:"body"`
-	User      struct {
-		Login string `json:"login"`
-	} `json:"user"`
+type pullsResponse struct {
+	Errors []any `json:"errors"`
+	Data   struct {
+		Repository *struct {
+			PullRequests struct {
+				PageInfo struct {
+					HasNextPage bool    `json:"hasNextPage"`
+					EndCursor   *string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []struct {
+					Number    int     `json:"number"`
+					MergedAt  *string `json:"mergedAt"`
+					UpdatedAt *string `json:"updatedAt"`
+					Body      string  `json:"body"`
+					Author    *struct {
+						Login string `json:"login"`
+					} `json:"author"`
+				} `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	} `json:"data"`
 }
 
 // MergedSince lists the pull requests merged at or after since, newest update
-// first, from at most five pages of the closed list. It stops at the first page
-// whose last item was last updated before since.
+// first, from at most pullMaxPages pages of the merged list. It stops at the
+// first page whose last item was last updated before since. Errors carry no
+// GitHub text and no body.
 func (g *github) MergedSince(ctx context.Context, since time.Time) (PullList, error) {
 	var list PullList
-	for page := 1; page <= pullPages; page++ {
-		var prs []listedPull
-		q := fmt.Sprintf("?state=closed&sort=updated&direction=desc&per_page=%d&page=%d", pullPageSize, page)
-		if _, err := g.t.do(ctx, "GET", g.repoAPI+"/pulls"+q, nil, &prs); err != nil {
-			return PullList{}, fmt.Errorf("forge: merged pull requests: %w", err)
+	cursor := (*string)(nil)
+	for page := 1; ; page++ {
+		in := map[string]any{"query": pullsQuery, "variables": map[string]any{
+			"owner": g.owner, "name": g.repo, "cursor": cursor}}
+		var out pullsResponse
+		if _, err := g.t.do(ctx, "POST", "/graphql", in, &out); err != nil {
+			var ae *apiError
+			if errors.As(err, &ae) {
+				return PullList{}, fmt.Errorf("forge: merged pull requests: %w", &StatusError{Status: ae.Status})
+			}
+			return PullList{}, errors.New("forge: merged pull requests: read failed")
 		}
-		for _, p := range prs {
-			if p.MergedAt == nil || p.MergedAt.Before(since) {
+		if len(out.Errors) > 0 {
+			return PullList{}, errors.New("forge: merged pull requests: GraphQL returned errors")
+		}
+		if out.Data.Repository == nil {
+			return PullList{}, errors.New("forge: merged pull requests: no such repository")
+		}
+		prs := out.Data.Repository.PullRequests
+		for _, n := range prs.Nodes {
+			if n.MergedAt == nil {
 				continue
 			}
-			list.Pulls = append(list.Pulls, PullSummary{Number: p.Number, Author: p.User.Login,
-				MergedAt: p.MergedAt.UTC(), Body: cutBody(p.Body)})
+			merged, err := time.Parse(time.RFC3339, *n.MergedAt)
+			if err != nil || merged.Before(since) {
+				continue
+			}
+			p := PullSummary{Number: n.Number, MergedAt: merged.UTC(), Body: cutBody(n.Body)}
+			if n.Author != nil {
+				p.Author = n.Author.Login
+			}
+			list.Pulls = append(list.Pulls, p)
 		}
-		if len(prs) < pullPageSize || prs[len(prs)-1].UpdatedAt.Before(since) {
+		pi := prs.PageInfo
+		if !pi.HasNextPage {
 			return list, nil
 		}
+		if k := len(prs.Nodes); k > 0 && prs.Nodes[k-1].UpdatedAt != nil {
+			if u, err := time.Parse(time.RFC3339, *prs.Nodes[k-1].UpdatedAt); err == nil && u.Before(since) {
+				return list, nil
+			}
+		}
+		if page >= pullMaxPages {
+			list.Truncated = true
+			return list, nil
+		}
+		if pi.EndCursor == nil || *pi.EndCursor == "" || len(*pi.EndCursor) >= maxCursorSize {
+			return PullList{}, errors.New("forge: merged pull requests: bad page cursor")
+		}
+		cursor = pi.EndCursor
 	}
-	list.Truncated = true
-	return list, nil
 }
 
 // cutBody keeps at most pullBodyMax bytes, without a split character.

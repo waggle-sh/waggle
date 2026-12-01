@@ -66,7 +66,7 @@ func useSweepFake(t *testing.T) (f *sweepFake, opened *int) {
 	opened = new(int)
 	old, oldFor, oldMerged := sweepOpen, mirrorFor, sweepMerged
 	sweepMerged = func(context.Context, string, string, string) func(context.Context, time.Time) ([]sweep.Merged, error) {
-		return nil
+		return func(context.Context, time.Time) ([]sweep.Merged, error) { return nil, nil }
 	}
 	sweepOpen = func(context.Context, string, bool) (sweep.Deps, error) {
 		*opened++
@@ -225,6 +225,35 @@ func TestSweepReportsAndMergedRelease(t *testing.T) {
 	for _, secret := range []string{"someone", "Stranger", "stranger", sweepToken} {
 		if strings.Contains(stdout+stderr, secret) {
 			t.Fatalf("output carries %q:\n%s\n%s", secret, stdout, stderr)
+		}
+	}
+}
+
+// M4c at the verb: with no lister (no token or no repository) the run adds one
+// warning, releases nothing and still exits 0.
+func TestSweepNoListerWarns(t *testing.T) {
+	f, _ := useSweepFake(t)
+	sweepMerged = func(context.Context, string, string, string) func(context.Context, time.Time) ([]sweep.Merged, error) {
+		return nil
+	}
+	code, stdout, stderr := runSweepCmd("--json")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var got struct {
+		Released int
+		Warnings []string
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Released != 0 || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "no merged pull request lister") ||
+		strings.Count(stderr, "warning:") != 1 {
+		t.Fatalf("released %d warnings %q stderr %q", got.Released, got.Warnings, stderr)
+	}
+	for _, w := range f.writes {
+		if strings.Contains(w, "merged") {
+			t.Fatalf("released on merge: %v", f.writes)
 		}
 	}
 }

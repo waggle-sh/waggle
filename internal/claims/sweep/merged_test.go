@@ -22,6 +22,8 @@ func TestTaskOf(t *testing.T) {
 		{"typed key", "text\n\nWaggle-Task: bl-back-260\n", "bl-back-260"},
 		{"backlog id", "Waggle-Task: BACK-260", "bl-back-260"},
 		{"last trailer wins", "Waggle-Task: bl-a-1\nWaggle-Task: bl-b-2\n", "bl-b-2"},
+		{"crlf trailer", "text\r\n\r\nWaggle-Task: bl-back-260\r\nmore\r\n", "bl-back-260"},
+		{"crlf last line", "Waggle-Task: bl-a-1\r\nWaggle-Task: bl-b-2\r", "bl-b-2"},
 		{"closes", "Closes #123", "gh-123"},
 		{"closes lower case", "all done, closes #123.", "gh-123"},
 		{"first closes wins", "Closes #5 and closes #6", "gh-5"},
@@ -145,6 +147,22 @@ func TestRunMergedFailures(t *testing.T) {
 	}
 	if slices.Contains(f.calls, "release:"+live.Key+":merged") {
 		t.Fatalf("released: %v", f.calls)
+	}
+}
+
+// M4c: a truncated list is still used, and the run warns about it once.
+func TestRunMergedTruncated(t *testing.T) {
+	f, _, live := scenario()
+	d := f.deps(&bytes.Buffer{})
+	d.Merged = func(context.Context, time.Time) ([]Merged, error) {
+		return []Merged{{Number: 3, Author: "planted-holder", MergedAt: t0.Add(-30 * time.Minute), Task: live.Key}}, ErrTruncated
+	}
+	res, err := Run(context.Background(), d, false)
+	if err != nil || res.Released != 1 || !slices.Equal(res.Warnings, []string{"merged pull request list truncated"}) {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if !slices.Contains(f.calls, "release:"+live.Key+":merged") {
+		t.Fatalf("not released: %v", f.calls)
 	}
 }
 

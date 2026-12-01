@@ -119,6 +119,9 @@ func runSweep(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		}
 		return fail(3, "git or remote failure; nothing was written")
 	}
+	if deps.Merged == nil {
+		res.Warnings = append(res.Warnings, "no merged pull request lister (no token or repository): release on merge is off")
+	}
 	for _, w := range res.Warnings {
 		fmt.Fprintf(stderr, "waggle sweep: warning: %s\n", clean(w))
 	}
@@ -161,6 +164,9 @@ var sweepMerged = func(ctx context.Context, remote, repo, token string) func(con
 		out := make([]sweep.Merged, 0, len(list.Pulls))
 		for _, p := range list.Pulls {
 			out = append(out, sweep.Merged{Number: p.Number, Author: p.Author, MergedAt: p.MergedAt, Task: sweep.TaskOf(p.Body)})
+		}
+		if list.Truncated {
+			return out, sweep.ErrTruncated
 		}
 		return out, nil
 	}

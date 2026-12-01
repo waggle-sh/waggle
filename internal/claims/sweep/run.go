@@ -39,6 +39,10 @@ type StateStore interface {
 	Write(ctx context.Context, data []byte, expectOID string) (string, error)
 }
 
+// ErrTruncated is returned by Deps.Merged, together with the list it did read,
+// when the page limit cut the list short. Run keeps the list and warns.
+var ErrTruncated = errors.New("merged pull request list truncated")
+
 // Deps is everything Run touches. Hive is built by the caller from the hive
 // leases, so this package never imports comb.
 type Deps struct {
@@ -49,7 +53,8 @@ type Deps struct {
 	Now    func() time.Time
 	Log    io.Writer
 	// Merged lists the pull requests merged since a time. Nil means no release
-	// on merge.
+	// on merge. It returns ErrTruncated with the partial list when the list was
+	// cut short.
 	Merged func(ctx context.Context, since time.Time) ([]Merged, error)
 }
 
@@ -101,7 +106,11 @@ func Run(ctx context.Context, d Deps, dry bool) (Result, error) {
 		}
 	}
 	if d.Merged != nil && len(snap.Claims) > 0 {
-		if in.Merged, err = d.Merged(ctx, Since(now, in.State, in.StateOK)); err != nil {
+		in.Merged, err = d.Merged(ctx, Since(now, in.State, in.StateOK))
+		switch {
+		case errors.Is(err, ErrTruncated):
+			warn("merged pull request list truncated")
+		case err != nil:
 			in.Merged = nil
 			warn("read the merged pull requests failed")
 		}

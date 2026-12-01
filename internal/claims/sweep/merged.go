@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	trailerPat = regexp.MustCompile(`(?im)^Waggle-Task:[ \t]*(\S+)[ \t]*$`)
+	trailerPat = regexp.MustCompile(`(?im)^Waggle-Task:[ \t]*(\S+)[ \t]*\r?$`)
 	closesPat  = regexp.MustCompile(`(?i)\bcloses[ \t]+#([0-9]{1,9})\b`)
 )
 
