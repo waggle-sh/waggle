@@ -4,6 +4,7 @@ package claims
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -36,6 +37,40 @@ func TestG9Defaults(t *testing.T) {
 	}
 	if _, err := NewGovernance(GovernanceSpec{Reprioritizers: map[string][]string{"ui": {"c"}}}, []string{"root"}, "waggle.yml"); err == nil {
 		t.Error("area without areas entry must fail")
+	}
+}
+
+func TestG9EmptyLogins(t *testing.T) {
+	cases := []struct {
+		name   string
+		spec   GovernanceSpec
+		admins []string
+		want   string
+	}{
+		{"empty owner", GovernanceSpec{Owners: []string{"alice", ""}}, []string{"root"}, "owners"},
+		{"blank owner", GovernanceSpec{Owners: []string{"  "}}, []string{"root"}, "owners"},
+		{"blank lead", GovernanceSpec{
+			Reprioritizers: map[string][]string{"ui": {"carol", " "}},
+			Areas:          map[string]string{"ui": "label:ui"},
+		}, []string{"root"}, "reprioritizers"},
+		{"empty admin with no owners", GovernanceSpec{}, []string{"root", ""}, "admins"},
+	}
+	for _, c := range cases {
+		g, err := NewGovernance(c.spec, c.admins, "waggle.yml")
+		if err == nil || g != nil {
+			t.Errorf("%s: want error and nil Governance, got %v %v", c.name, g, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %q does not name %q", c.name, err, c.want)
+		}
+	}
+	g, err := NewGovernance(GovernanceSpec{}, []string{"root"}, "waggle.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.IsOwner("") || g.IsReprioritizer("", nil, nil) {
+		t.Error("empty login must not be an owner or reprioritizer")
 	}
 }
 

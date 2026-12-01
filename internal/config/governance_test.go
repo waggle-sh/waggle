@@ -105,6 +105,33 @@ func TestG7Areas(t *testing.T) {
 	}
 }
 
+func TestG7SteeringCap(t *testing.T) {
+	paths := func(n int) string {
+		var p []string
+		for i := 0; i < n; i++ {
+			p = append(p, "d"+strings.Repeat("x", i)+"/")
+		}
+		return "  steering_paths: " + strings.Join(p, ", ") + "\n"
+	}
+	c, err := govParse(t, paths(64))
+	if err != nil || len(c.Governance.SteeringPaths) != 64 {
+		t.Fatalf("64 entries: %v", err)
+	}
+	wantGovErr(t, paths(65), "governance.steering_paths", "at most 64")
+}
+
+func TestG7AreaValues(t *testing.T) {
+	wantGovErr(t, "  areas:\n    ui: \"label:a,b\"\n", "governance.areas.ui")
+	wantGovErr(t, "  areas:\n    ui: \"label:\"\n", "governance.areas.ui")
+	wantGovErr(t, "  areas:\n    ui: \"path:\"\n", "governance.areas.ui")
+	wantGovErr(t, "  areas:\n    ui: \"team:x\"\n", "governance.areas.ui")
+	wantGovErr(t, "  areas:\n    ui: \"Label:x\"\n", "governance.areas.ui")
+}
+
+func TestG5DuplicateLeadInArea(t *testing.T) {
+	wantGovErr(t, "  reprioritizers:\n    ui: carol, Carol\n  areas:\n    ui: label:ui\n", "governance.reprioritizers.ui", "duplicate")
+}
+
 func TestUnknownGovernanceKey(t *testing.T) {
 	wantGovErr(t, "  admins: alice\n", "governance.admins", "unknown key")
 }

@@ -43,9 +43,21 @@ func NewGovernance(spec GovernanceSpec, admins []string, configFile string) (*Go
 	if owners == nil {
 		owners = admins
 	}
+	list := "owners"
+	if spec.Owners == nil {
+		list = "admins"
+	}
+	if hasBlank(owners) {
+		return nil, errors.New("claims: governance: empty login in " + list)
+	}
+	for _, logins := range spec.Reprioritizers {
+		if hasBlank(logins) {
+			return nil, errors.New("claims: governance: empty login in reprioritizers")
+		}
+	}
 	g := &Governance{leads: map[string][]string{}, areas: map[string]string{}, configFile: asciiLower(configFile)}
 	for _, o := range owners {
-		if o = asciiLower(o); o != "" && !slices.Contains(g.owners, o) {
+		if o = asciiLower(o); !slices.Contains(g.owners, o) {
 			g.owners = append(g.owners, o)
 		}
 	}
@@ -115,6 +127,11 @@ func (g *Governance) IsReprioritizer(login string, labels, paths []string) bool 
 func (g *Governance) IsSteering(path string) bool {
 	path = asciiLower(path)
 	return slices.ContainsFunc(g.steering, func(e string) bool { return matchPath(e, path) })
+}
+
+// hasBlank reports whether any login is empty or only spaces.
+func hasBlank(logins []string) bool {
+	return slices.ContainsFunc(logins, func(l string) bool { return strings.Trim(l, " ") == "" })
 }
 
 // matchPath matches a folded path against a folded entry: exact, or a prefix
