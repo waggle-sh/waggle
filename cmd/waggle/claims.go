@@ -74,8 +74,8 @@ func openMirror(repo, remote string) (mirrorApplier, string) {
 	return nil, ""
 }
 
-// headTasks reads a Backlog.md task file at the remote's default branch head,
-// never from the working tree.
+// headTasks reads a Backlog.md or hive task file at the remote's default branch
+// head, never from the working tree.
 type headTasks struct {
 	repo, remote string
 	store        *store.Store
@@ -110,6 +110,62 @@ func (h *headTasks) Task(ctx context.Context, rec claims.Record) (mirror.WindowT
 // not there (finished into completed/ or removed) is Gone. A reference to an
 // issue of repo ("owner/repo") is written as #<n>; any other stays as written.
 func readWindowTask(t source.Tree, rec claims.Record, repo string) (mirror.WindowTask, error) {
+	if claims.IsHiveKey(rec.Key) {
+		// A hive task is .waggle/hive/tasks/T-<n>.md; no Backlog.md folder is needed.
+		// The title and stage rules are those of source's hive reader: the title is
+		// the first "# T-<n>: " heading outside a backtick or tilde fence, the stage
+		// the single "- **Stage:** " line. A missing, repeated or unknown stage is
+		// neither Last nor Gone, so the window stays open and is rendered again.
+		entries, err := t.ReadDir(layout.TasksDir)
+		if errors.Is(err, source.ErrNotFound) {
+			return mirror.WindowTask{Gone: true}, nil
+		}
+		if err != nil {
+			return mirror.WindowTask{}, err
+		}
+		name := rec.Task + ".md"
+		for _, e := range entries {
+			if e.Kind != source.KindFile || e.Name != name {
+				continue
+			}
+			data, err := t.Read(e)
+			if err != nil {
+				return mirror.WindowTask{}, err
+			}
+			w := mirror.WindowTask{Path: layout.TasksDir + "/" + name, SHA: e.ID, Body: string(data)}
+			var fc byte
+			var run, stages int
+			var stage string
+			bad, headed := false, false
+			for _, l := range strings.Split(string(data), "\n") {
+				if c := strings.ToLower(strings.TrimLeft(l, " \t")); strings.HasPrefix(c, "- **stage") || strings.HasPrefix(c, "stage:") {
+					v, ok := strings.CutPrefix(l, "- **Stage:** ")
+					bad = bad || !ok || len(l) > 64 || stages > 0 || !slices.Contains([]string{"backlog", "ready", "in-progress", "done"}, v)
+					stage, stages = v, stages+1
+				}
+				s := strings.TrimLeft(l, " ")
+				if n := len(s) - len(strings.TrimLeft(s, s[:min(1, len(s))])); len(l)-len(s) <= 3 && n >= 3 && (s[0] == '`' || s[0] == '~') {
+					if fc == 0 {
+						fc, run = s[0], n
+						continue
+					}
+					if fc == s[0] && n >= run {
+						fc = 0
+						continue
+					}
+				}
+				if fc == 0 && !headed && strings.HasPrefix(l, "# ") {
+					headed = true
+					if title, ok := strings.CutPrefix(l, "# "+rec.Task+": "); ok {
+						w.Title = title
+					}
+				}
+			}
+			w.Last = !bad && stage == "done"
+			return w, nil
+		}
+		return mirror.WindowTask{Gone: true}, nil
+	}
 	cfg, ok, _, err := source.ResolveBacklog(t)
 	if err != nil || !ok {
 		return mirror.WindowTask{}, errors.New("no backlog folder")
