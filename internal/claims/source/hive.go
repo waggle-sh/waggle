@@ -94,13 +94,37 @@ func (h hive) readTask(e Entry, path string) (Task, bool, string) {
 		File:      path,
 		Paths:     hivePaths(lines),
 	}
-	for _, l := range lines {
-		if title, ok := strings.CutPrefix(l, "# "+id+": "); ok {
-			t.Title = claims.CapText(title, maxTitleBytes)
-			break
-		}
+	if title, ok := strings.CutPrefix(hiveHeading(lines), "# "+id+": "); ok {
+		t.Title = claims.CapText(title, maxTitleBytes)
 	}
 	return t, true, ""
+}
+
+// hiveHeading returns the first line outside a fenced code block that starts
+// "# ", or "". A fence opens on a line of three or more backticks or tildes
+// (after at most 3 spaces) and closes on one of the same character, at least as
+// long; an unclosed fence runs to the end of the file.
+func hiveHeading(lines []string) string {
+	var fc byte
+	n := 0
+	for _, l := range lines {
+		s := strings.TrimLeft(l, " ")
+		if len(l)-len(s) <= 3 && len(s) >= 3 && (s[0] == '`' || s[0] == '~') {
+			run := len(s) - len(strings.TrimLeft(s, s[:1]))
+			if fc == 0 && run >= 3 {
+				fc, n = s[0], run
+				continue
+			}
+			if fc == s[0] && run >= n {
+				fc = 0
+				continue
+			}
+		}
+		if fc == 0 && strings.HasPrefix(l, "# ") {
+			return l
+		}
+	}
+	return ""
 }
 
 // hiveStage reads the stage like cmd/waggle taskStage: any line that looks like
@@ -142,11 +166,6 @@ func hivePaths(lines []string) []string {
 	}
 	if len(spans) == 0 || len(spans) > hiveMaxSpans {
 		return nil
-	}
-	for _, s := range spans {
-		if strings.ContainsAny(s, "*?[]{}") {
-			return nil
-		}
 	}
 	paths, err := claims.NormalizePaths(spans)
 	if err != nil || len(paths) == 0 {
