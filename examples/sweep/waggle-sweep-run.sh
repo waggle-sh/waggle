@@ -9,10 +9,11 @@ state="${STATE_DIRECTORY:-/var/lib/waggle-sweep}"
 bin="/opt/waggle-sweep/waggle"
 remote="${SWEEP_REMOTE:-origin}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
-: "${GITHUB_TOKEN:?GITHUB_TOKEN is not set}"
+# -v tests the name without expanding the value, so xtrace never shows the token.
+[[ -v GITHUB_TOKEN ]] || { echo "GITHUB_TOKEN is not set" >&2; exit 3; }
 
 case "$repo" in
-*[!A-Za-z0-9._/-]* | */*/* | /* | */ | "") echo "GITHUB_REPOSITORY must be owner/repo" >&2; exit 3 ;;
+*[!A-Za-z0-9._/-]* | */*/* | /* | */ | *..* | -* | */-* | .* | */.* | "") echo "GITHUB_REPOSITORY must be owner/repo" >&2; exit 3 ;;
 */*) ;;
 *) echo "GITHUB_REPOSITORY must be owner/repo" >&2; exit 3 ;;
 esac
