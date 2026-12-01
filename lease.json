@@ -5,12 +5,14 @@
   "role": "builder",
   "gate": "full",
   "directories": [
-    "examples/sweep",
-    "internal/license/rules.go",
-    "internal/license/rules_test.go"
+    "cmd/waggle/sweep.go",
+    "cmd/waggle/sweep_test.go",
+    "internal/claims/sweep",
+    "internal/forge/pulls.go",
+    "internal/forge/pulls_test.go"
   ],
-  "claimed_at": "2026-12-01T19:33:01Z",
-  "expires_at": "2026-12-04T19:33:01Z",
+  "claimed_at": "2026-12-01T20:19:35Z",
+  "expires_at": "2026-12-04T20:19:35Z",
   "branches": [
     "t-132",
     "t-132b",
