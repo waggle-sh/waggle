@@ -6,16 +6,21 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/waggle-sh/waggle/internal/claims"
 	"github.com/waggle-sh/waggle/internal/claims/mirror"
+	"github.com/waggle-sh/waggle/internal/claims/source"
+	"github.com/waggle-sh/waggle/internal/claims/store"
 )
 
 // mirrorRec stands in for the issue mirror: it records each event, the deadline
@@ -397,4 +402,109 @@ func TestMirrorFor(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("a cancelled command still opened the mirror")
 	}
+}
+
+const taskFile = "---\nid: BACK-260\ntitle: A task\nstatus: %s\nreferences:\n  - https://github.com/o/r/issues/9\n  - docs/x.md\n---\n%s\n"
+
+// C5: a window reads the task file at the default branch head, never the
+// working tree, and fetches the head when this clone lacks it.
+func TestWindowSourceBuilt(t *testing.T) {
+	clIsolate(t)
+	remote := clRemote(t)
+	clGit(t, remote, "", "symbolic-ref", "HEAD", "refs/heads/main")
+	repo := clClone(t, remote)
+	clGit(t, repo, "", "checkout", "-q", "-b", "main")
+	path := filepath.Join(repo, "backlog", "tasks", "back-260 - A task.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(taskFile, "In Progress", "pushed body")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clGit(t, repo, "", "add", "backlog")
+	clGit(t, repo, "", "commit", "-q", "-m", "task")
+	clGit(t, repo, "", "push", "-q", "origin", "main")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(taskFile, "Done", "working tree body")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := claims.Record{Key: "bl-back-260", Task: "BACK-260"}
+	for name, dir := range map[string]string{"this clone": repo, "a clone without the head": clClone(t, remote)} {
+		st, err := store.New(store.Options{RepoDir: dir, Remote: "origin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := (&headTasks{repo: dir, remote: "origin", store: st}).Task(context.Background(), rec)
+		if err != nil || got.Body != "pushed body\n" || got.Last || got.Gone || got.Path != "backlog/tasks/back-260 - A task.md" || len(got.SHA) != 40 {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
+	}
+
+	tree := source.MapTree{"backlog/tasks/back-260 - A task.md": fmt.Sprintf(taskFile, "Done", "b"), "backlog/tasks/back-261 - Other.md": "---\nid: BACK-261\n---\n"}
+	got, err := readWindowTask(tree, rec, "o/r")
+	if err != nil || !got.Last || !slices.Equal(got.References, []string{"#9", "docs/x.md"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, _ := readWindowTask(tree, claims.Record{Task: "BACK-999"}, "o/r"); !got.Gone {
+		t.Fatalf("missing file is not gone: %+v", got)
+	}
+}
+
+// failDir is a Tree whose ReadDir fails for one directory.
+type failDir struct {
+	source.Tree
+	dir string
+	err error
+}
+
+func (f failDir) ReadDir(dir string) ([]source.Entry, error) {
+	if dir == f.dir {
+		return nil, f.err
+	}
+	return f.Tree.ReadDir(dir)
+}
+
+func TestReadWindowTask(t *testing.T) {
+	rec := claims.Record{Key: "bl-back-260", Task: "BACK-260"}
+	file := "backlog/tasks/back-260 - A task.md"
+	t.Run("found", func(t *testing.T) {
+		tree := source.MapTree{file: fmt.Sprintf(taskFile, "In Progress", "the body")}
+		got, err := readWindowTask(tree, rec, "o/r")
+		if err != nil || got.Gone || got.Last || got.Path != file || got.Body != "the body\n" ||
+			!slices.Equal(got.References, []string{"#9", "docs/x.md"}) {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("last status", func(t *testing.T) {
+		tree := source.MapTree{file: fmt.Sprintf(taskFile, "Done", "b")}
+		if got, err := readWindowTask(tree, rec, "o/r"); err != nil || !got.Last {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("no tasks folder", func(t *testing.T) {
+		tree := source.MapTree{"backlog/config.yml": "project_name: x\n"}
+		if got, err := readWindowTask(tree, rec, "o/r"); err != nil || !got.Gone {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("no file with the id", func(t *testing.T) {
+		tree := source.MapTree{"backlog/tasks/back-261 - Other.md": "---\nid: BACK-261\n---\n"}
+		if got, err := readWindowTask(tree, rec, "o/r"); err != nil || !got.Gone {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("read error is not gone", func(t *testing.T) {
+		boom := errors.New("boom")
+		tree := failDir{Tree: source.MapTree{file: fmt.Sprintf(taskFile, "Done", "b")}, dir: "backlog/tasks", err: boom}
+		got, err := readWindowTask(tree, rec, "o/r")
+		if !errors.Is(err, boom) || got.Gone {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
+	t.Run("no leading rule", func(t *testing.T) {
+		tree := source.MapTree{file: "id: BACK-260\nstatus: Done\n"}
+		got, err := readWindowTask(tree, rec, "o/r")
+		if err != nil || got.Body != "" {
+			t.Fatalf("%+v %v", got, err)
+		}
+	})
 }

@@ -33,7 +33,10 @@ type fake struct {
 	comments   []Comment
 	capped     bool
 	issue      Issue
-	window     *Issue
+	windows    []Issue
+	author     string
+	created    []Issue
+	edits      []IssueEdit
 	assignable bool
 	failAll    bool
 	failOnly   map[string]bool
@@ -100,14 +103,28 @@ func (f *fake) RemoveAssignee(_ context.Context, n int, who string) error {
 func (f *fake) GetIssue(_ context.Context, n int) (Issue, error) {
 	return f.issue, f.rec("get", n)
 }
-func (f *fake) FindIssue(_ context.Context, label, marker string) (Issue, bool, error) {
+func (f *fake) FindIssue(_ context.Context, label, marker, author string) (Issue, bool, error) {
 	if err := f.rec("find", label); err != nil {
 		return Issue{}, false, err
 	}
-	if f.window == nil {
-		return Issue{}, false, nil
+	f.author = author
+	for _, w := range f.windows {
+		if fold(w.Author, author) { // as the writer does: a foreign issue is skipped
+			return w, true, nil
+		}
 	}
-	return *f.window, true, nil
+	return Issue{}, false, nil
+}
+func (f *fake) CreateIssue(_ context.Context, title, body string, labels []string) (Issue, error) {
+	if err := f.rec("create-issue", title); err != nil {
+		return Issue{}, err
+	}
+	f.created = append(f.created, Issue{Number: 200, Open: true, Author: f.login, Title: title, Body: body, Labels: labels})
+	return f.created[len(f.created)-1], nil
+}
+func (f *fake) EditIssue(_ context.Context, n int, e IssueEdit) error {
+	f.edits = append(f.edits, e)
+	return f.rec("edit-issue", n)
 }
 
 // stickyFor builds a comment whose body is the real render for key with shown.
@@ -270,7 +287,7 @@ func TestApplyIssueTask(t *testing.T) {
 	e := ev(Released, r)
 	e.Reason = "released"
 	applyAll(f3, e)
-	if !slices.Equal(f3.names(), []string{"login", "list", "edit", "label-", "assign-"}) || !slices.Contains(f3.calls, "assign- 123alice") {
+	if !slices.Equal(f3.names(), []string{"login", "list", "edit", "label-", "assign-", "edit"}) || !slices.Contains(f3.calls, "assign- 123alice") {
 		t.Fatalf("release: %v", f3.calls)
 	}
 	if !strings.Contains(f3.bodies[7], "**Waggle claim: released**") {
@@ -413,13 +430,13 @@ func TestTargetFromTaskNotRecord(t *testing.T) {
 		t.Fatalf("no window: %v", f.calls)
 	}
 	f = newFake()
-	f.window = &Issue{Number: 55, Author: "bot"}
+	f.windows = []Issue{{Number: 55, Author: "bot"}}
 	applyAll(f, ev(Claimed, bl))
 	if !slices.Contains(f.calls, "list 55") || slices.Contains(f.calls, "list 999") {
 		t.Fatalf("window: %v", f.calls)
 	}
 	f = newFake()
-	f.window = &Issue{Number: 55, Author: "mallory"}
+	f.windows = []Issue{{Number: 55, Author: "mallory"}}
 	applyAll(f, ev(Claimed, bl))
 	if slices.Contains(f.names(), "list") {
 		t.Fatalf("a window by another author was used: %v", f.calls)

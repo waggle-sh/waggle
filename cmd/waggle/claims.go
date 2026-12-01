@@ -20,6 +20,7 @@ import (
 
 	"github.com/waggle-sh/waggle/internal/claims"
 	"github.com/waggle-sh/waggle/internal/claims/mirror"
+	"github.com/waggle-sh/waggle/internal/claims/source"
 	"github.com/waggle-sh/waggle/internal/claims/store"
 	"github.com/waggle-sh/waggle/internal/comb"
 	"github.com/waggle-sh/waggle/internal/config"
@@ -64,9 +65,93 @@ func openMirror(repo, remote string) (mirrorApplier, string) {
 		return nil, ""
 	}
 	if w, ok := f.(forge.IssueWriter); ok {
-		return mirror.New(w, mirror.Options{}), ""
+		o := mirror.Options{}
+		if st, err := store.New(store.Options{RepoDir: repo, Remote: remote}); err == nil {
+			o.Window = &headTasks{repo: repo, store: st, remote: remote}
+		}
+		return mirror.New(w, o), ""
 	}
 	return nil, ""
+}
+
+// headTasks reads a Backlog.md task file at the remote's default branch head,
+// never from the working tree.
+type headTasks struct {
+	repo, remote string
+	store        *store.Store
+}
+
+var githubRepoURL = regexp.MustCompile(`github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$`)
+
+func (h *headTasks) Task(ctx context.Context, rec claims.Record) (mirror.WindowTask, error) {
+	snap, err := h.store.List(ctx)
+	if err != nil || snap.Head == "" {
+		return mirror.WindowTask{}, errors.New("no default branch head")
+	}
+	tree, err := source.OpenGitTree(ctx, h.repo, snap.Head)
+	if errors.Is(err, source.ErrHeadMissing) {
+		if err = h.store.FetchCommit(ctx, snap.Head); err == nil {
+			tree, err = source.OpenGitTree(ctx, h.repo, snap.Head)
+		}
+	}
+	if err != nil {
+		return mirror.WindowTask{}, err
+	}
+	defer tree.Close()
+	out, _ := exec.CommandContext(ctx, "git", "-C", h.repo, "remote", "get-url", h.remote).Output()
+	var thisRepo string
+	if m := githubRepoURL.FindStringSubmatch(strings.TrimSpace(string(out))); m != nil {
+		thisRepo = m[1]
+	}
+	return readWindowTask(tree, rec, thisRepo)
+}
+
+// readWindowTask finds the file of rec in the tasks folder of t. A file that is
+// not there (finished into completed/ or removed) is Gone. A reference to an
+// issue of repo ("owner/repo") is written as #<n>; any other stays as written.
+func readWindowTask(t source.Tree, rec claims.Record, repo string) (mirror.WindowTask, error) {
+	cfg, ok, _, err := source.ResolveBacklog(t)
+	if err != nil || !ok {
+		return mirror.WindowTask{}, errors.New("no backlog folder")
+	}
+	dir, prefix := cfg.Folder+"/tasks", strings.ToLower(rec.Task)+" - "
+	entries, err := t.ReadDir(dir)
+	if errors.Is(err, source.ErrNotFound) {
+		return mirror.WindowTask{Gone: true}, nil
+	}
+	if err != nil {
+		return mirror.WindowTask{}, err
+	}
+	for _, e := range entries {
+		if e.Kind != source.KindFile || !strings.HasPrefix(strings.ToLower(e.Name), prefix) || !strings.HasSuffix(e.Name, ".md") {
+			continue
+		}
+		data, err := t.Read(e)
+		if err != nil {
+			return mirror.WindowTask{}, err
+		}
+		fm, _ := source.ParseFrontMatter(data)
+		if id, _ := fm.Scalar("id"); !strings.EqualFold(id, rec.Task) {
+			continue
+		}
+		w := mirror.WindowTask{Path: dir + "/" + e.Name, SHA: e.ID}
+		if rest, ok := strings.CutPrefix(strings.ReplaceAll(string(data), "\r\n", "\n"), "---\n"); ok {
+			if _, body, ok := strings.Cut("\n"+rest, "\n---\n"); ok {
+				w.Body = body
+			}
+		}
+		status, _ := fm.Scalar("status")
+		w.Last = len(cfg.Statuses) > 0 && strings.EqualFold(status, cfg.Statuses[len(cfg.Statuses)-1])
+		refs, _ := fm.List("references")
+		for _, r := range refs {
+			if u, ok := strings.CutPrefix(r, "https://github.com/"+repo+"/issues/"); ok && repo != "" {
+				r = "#" + u
+			}
+			w.References = append(w.References, r)
+		}
+		return w, nil
+	}
+	return mirror.WindowTask{Gone: true}, nil
 }
 
 // mirrorAfter shows a claim event on its issue. It runs after the claim is

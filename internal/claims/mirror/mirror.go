@@ -7,6 +7,7 @@
 package mirror
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -71,20 +72,28 @@ type Issues interface {
 	AddAssignee(ctx context.Context, n int, login string) (assigned bool, err error)
 	RemoveAssignee(ctx context.Context, n int, login string) error
 	GetIssue(ctx context.Context, n int) (Issue, error)
-	FindIssue(ctx context.Context, label, marker string) (Issue, bool, error)
+	FindIssue(ctx context.Context, label, marker, author string) (Issue, bool, error)
+	CreateIssue(ctx context.Context, title, body string, labels []string) (Issue, error)
+	EditIssue(ctx context.Context, n int, e IssueEdit) error
 }
 
-// Options is empty in this phase; window issues are found, never created.
-type Options struct{}
+// IssueEdit is the change EditIssue makes: a nil field is left alone. It is an
+// alias of the unnamed struct behind forge.IssueEdit.
+type IssueEdit = struct{ Title, Body, State *string }
+
+// Options holds the task-file reader. With a nil Window a window issue is found
+// but never created, re-rendered or closed.
+type Options struct{ Window WindowSource }
 
 // Mirror applies events for one command. It caches the writer's login.
 type Mirror struct {
 	api   Issues
+	win   WindowSource
 	login string
 }
 
 // New returns a Mirror over api.
-func New(api Issues, _ Options) *Mirror { return &Mirror{api: api} }
+func New(api Issues, o Options) *Mirror { return &Mirror{api: api, win: o.Window} }
 
 // Result is what Apply did. Issue is the issue written (0 for none). Warnings
 // are fixed strings naming an operation, never remote text.
@@ -116,7 +125,7 @@ func (m *Mirror) Apply(ctx context.Context, ev Event) Result {
 		}
 		m.login = l
 	}
-	n := m.target(ctx, rec, warn)
+	n := m.target(ctx, ev, warn)
 	if n == 0 {
 		return res
 	}
@@ -156,9 +165,10 @@ func (m *Mirror) Apply(ctx context.Context, ev Event) Result {
 }
 
 // target is the issue to write: the number in the task id of a GitHub claim, or
-// the window issue of a Backlog.md claim found by its marker and its author.
-// Rec.Issue is never used. 0 means none.
-func (m *Mirror) target(ctx context.Context, rec claims.Record, warn func(string)) int {
+// the window issue of a Backlog.md claim (window.go). Rec.Issue is never used.
+// 0 means none.
+func (m *Mirror) target(ctx context.Context, ev Event, warn func(string)) int {
+	rec := ev.Rec
 	switch rec.Source {
 	case claims.SourceGitHub:
 		t := strings.TrimPrefix(rec.Task, "#")
@@ -169,14 +179,7 @@ func (m *Mirror) target(ctx context.Context, rec claims.Record, warn func(string
 		}
 		return n
 	case claims.SourceBacklog:
-		w, found, err := m.api.FindIssue(ctx, WindowLabel, WindowMarker(rec.Key))
-		if err != nil {
-			warn("find the window issue failed")
-		}
-		if err != nil || !found || !fold(w.Author, m.login) {
-			return 0
-		}
-		return w.Number
+		return m.window(ctx, ev, warn)
 	}
 	return 0
 }
@@ -191,7 +194,7 @@ func (m *Mirror) stickies(all []Comment, key string) []Comment {
 			out = append(out, c)
 		}
 	}
-	slices.SortFunc(out, func(a, b Comment) int { return int(a.ID - b.ID) })
+	slices.SortFunc(out, func(a, b Comment) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
 
@@ -206,11 +209,15 @@ func (m *Mirror) hold(ctx context.Context, n int, ev Event, sticky *Comment, war
 			assigned = sh.Assigned
 		}
 	}
-	if ev.Kind == TakenOver && assigned != "" && !fold(assigned, rec.Holder) {
+	if assigned != "" && !fold(assigned, rec.Holder) {
+		// Whatever the kind: a sticky that records another login's assignee is
+		// stale (a takeover, or a claim over an old sticky). The record stays
+		// until the removal succeeds.
 		if m.api.RemoveAssignee(ctx, n, assigned) != nil {
 			warn("remove the old assignee failed")
+		} else {
+			assigned = ""
 		}
-		assigned = ""
 	}
 	want := sticky == nil || ((ev.Kind == Claimed || ev.Kind == TakenOver) && !fold(assigned, rec.Holder))
 	shown := Shown{Assigned: assigned, Expires: rec.EffectiveExpiry()}
@@ -256,16 +263,26 @@ func (m *Mirror) hold(ctx context.Context, n int, ev Event, sticky *Comment, war
 // release rewrites the sticky as released, removes the label and removes the
 // assignee only when the sticky says Waggle set it. It never creates a sticky.
 func (m *Mirror) release(ctx context.Context, n int, ev Event, sticky Comment, warn func(string)) {
-	sh, ok := ParseShown(sticky.Body)
-	if m.api.EditIssueComment(ctx, sticky.ID, RenderComment(ev, Shown{})) != nil {
-		warn("edit the comment failed")
+	sh, _ := ParseShown(sticky.Body)
+	// The sticky keeps assigned=<login> until the removal succeeds, so a failed
+	// removal is retried by the next event.
+	edit := func(s Shown) {
+		if m.api.EditIssueComment(ctx, sticky.ID, RenderComment(ev, s)) != nil {
+			warn("edit the comment failed")
+		}
 	}
+	edit(Shown{Assigned: sh.Assigned})
 	if m.api.RemoveIssueLabel(ctx, n, ClaimedLabel) != nil {
 		warn("remove the label failed")
 	}
-	if ok && sh.Assigned != "" && m.api.RemoveAssignee(ctx, n, sh.Assigned) != nil {
-		warn("remove the assignee failed")
+	if sh.Assigned == "" {
+		return
 	}
+	if m.api.RemoveAssignee(ctx, n, sh.Assigned) != nil {
+		warn("remove the assignee failed")
+		return
+	}
+	edit(Shown{})
 }
 
 // renew rewrites the sticky only when its shown expiry is more than driftLimit
