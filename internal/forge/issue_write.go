@@ -43,8 +43,14 @@ type IssueWriter interface {
 	AddAssignee(ctx context.Context, n int, login string) (assigned bool, err error)
 	RemoveAssignee(ctx context.Context, n int, login string) error
 	GetIssue(ctx context.Context, n int) (IssueInfo, error)
-	FindIssue(ctx context.Context, label, marker string) (IssueInfo, bool, error)
+	FindIssue(ctx context.Context, label, marker, author string) (IssueInfo, bool, error)
+	CreateIssue(ctx context.Context, title, body string, labels []string) (IssueInfo, error)
+	EditIssue(ctx context.Context, n int, e IssueEdit) error
 }
+
+// IssueEdit is the change EditIssue makes: a nil field is left alone. It is an
+// alias for the reason IssueComment is.
+type IssueEdit = struct{ Title, Body, State *string }
 
 var _ IssueWriter = (*github)(nil)
 
@@ -278,9 +284,10 @@ func (g *github) GetIssue(ctx context.Context, n int) (IssueInfo, error) {
 	return j.info(), nil
 }
 
-// FindIssue returns the first issue with label whose body has a line that starts
-// with marker, over at most writeMaxPages pages. Pull requests never match.
-func (g *github) FindIssue(ctx context.Context, label, marker string) (IssueInfo, bool, error) {
+// FindIssue returns the first issue by author with label whose body has a line
+// that starts with marker, over at most writeMaxPages pages. An issue by anyone
+// else is skipped and the search goes on. Pull requests never match.
+func (g *github) FindIssue(ctx context.Context, label, marker, author string) (IssueInfo, bool, error) {
 	if marker == "" {
 		return IssueInfo{}, false, errors.New("forge: find an issue: empty marker")
 	}
@@ -291,7 +298,7 @@ func (g *github) FindIssue(ctx context.Context, label, marker string) (IssueInfo
 			return IssueInfo{}, false, err
 		}
 		for _, j := range js {
-			if j.PullRequest != nil {
+			if j.PullRequest != nil || !strings.EqualFold(j.User.Login, author) {
 				continue
 			}
 			for _, line := range strings.Split(j.Body, "\n") {
@@ -305,4 +312,29 @@ func (g *github) FindIssue(ctx context.Context, label, marker string) (IssueInfo
 		}
 	}
 	return IssueInfo{}, false, nil
+}
+
+// CreateIssue opens an issue with title, body and labels.
+func (g *github) CreateIssue(ctx context.Context, title, body string, labels []string) (IssueInfo, error) {
+	var j issueJSON
+	in := map[string]any{"title": title, "body": body, "labels": labels}
+	if err := g.issueCall(ctx, "create an issue", "POST", g.repoAPI+"/issues", in, &j); err != nil {
+		return IssueInfo{}, err
+	}
+	return j.info(), nil
+}
+
+// EditIssue changes the title, body or state of issue n; a nil field is left
+// alone.
+func (g *github) EditIssue(ctx context.Context, n int, e IssueEdit) error {
+	if err := checkIssue(n); err != nil {
+		return err
+	}
+	in := map[string]string{}
+	for k, v := range map[string]*string{"title": e.Title, "body": e.Body, "state": e.State} {
+		if v != nil {
+			in[k] = *v
+		}
+	}
+	return g.issueCall(ctx, "edit issue "+strconv.Itoa(n), "PATCH", g.repoAPI+"/issues/"+strconv.Itoa(n), in, nil)
 }
