@@ -11,12 +11,12 @@
     "internal/forge/pulls.go",
     "internal/forge/pulls_test.go"
   ],
-  "claimed_at": "2026-12-01T20:19:35Z",
-  "expires_at": "2026-12-04T20:19:35Z",
+  "claimed_at": "2026-12-01T21:45:59Z",
+  "expires_at": "2026-12-04T21:45:59Z",
   "branches": [
     "t-132",
     "t-132b",
     "t-132c",
-    "t-132d"
+    "t-132-lister-brief"
   ]
 }
