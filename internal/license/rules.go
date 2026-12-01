@@ -115,7 +115,7 @@ func formOf(p string) (Form, error) {
 		return Slash, nil
 	case ".css":
 		return Block, nil
-	case ".sh", ".yml", ".yaml":
+	case ".sh", ".yml", ".yaml", ".service", ".timer":
 		return Hash, nil
 	case ".md":
 		return HTML, nil

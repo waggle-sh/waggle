@@ -35,6 +35,8 @@ func TestWantRows(t *testing.T) {
 		{"scripts/check.sh", "Apache-2.0", Hash, true},
 		{"examples/gate-walkthrough/run.sh", "Apache-2.0", Hash, true},
 		{"examples/gate-walkthrough/README.md", "Apache-2.0", HTML, true},
+		{"examples/sweep/waggle-sweep.service", "Apache-2.0", Hash, true},
+		{"examples/sweep/waggle-sweep.timer", "Apache-2.0", Hash, true},
 		{"README.md", "Apache-2.0", HTML, true},
 		{"CONTRIBUTING.md", "Apache-2.0", HTML, true},
 		{"SECURITY.md", "Apache-2.0", HTML, true},
