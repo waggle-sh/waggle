@@ -16,6 +16,7 @@ import (
 type Merged struct {
 	Number   int
 	Author   string
+	Branch   string // the head branch
 	MergedAt time.Time
 	Task     string
 }

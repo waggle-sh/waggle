@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/waggle-sh/waggle/internal/claims"
 )
 
 var pullSince = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -21,8 +23,8 @@ var pullSince = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 // pullNode renders one merged pull request node.
 func pullNode(n int, mergedAt, updatedAt time.Time, body string) string {
 	b, _ := json.Marshal(body)
-	return fmt.Sprintf(`{"number":%d,"mergedAt":%q,"updatedAt":%q,"body":%s,"author":{"login":"alice"}}`,
-		n, mergedAt.Format(time.RFC3339), updatedAt.Format(time.RFC3339), b)
+	return fmt.Sprintf(`{"number":%d,"mergedAt":%q,"updatedAt":%q,"headRefName":"t-%d","body":%s,"author":{"login":"alice"}}`,
+		n, mergedAt.Format(time.RFC3339), updatedAt.Format(time.RFC3339), n, b)
 }
 
 // pullPage renders one GraphQL reply; next is the end cursor, "" for the last page.
@@ -103,7 +105,8 @@ func TestMergedSincePages(t *testing.T) {
 		t.Fatalf("got %d pulls, truncated %v", len(got.Pulls), got.Truncated)
 	}
 	if got.Pulls[0].Number != 1 || got.Pulls[1].Number != 3 || got.Pulls[0].Author != "alice" ||
-		!got.Pulls[0].MergedAt.Equal(fresh) || got.Pulls[1].Body != "Waggle-Task: bl-a-1" {
+		!got.Pulls[0].MergedAt.Equal(fresh) || got.Pulls[1].Body != "Waggle-Task: bl-a-1" ||
+		got.Pulls[0].Branch != "t-1" || got.Pulls[1].Branch != "t-3" {
 		t.Errorf("order or fields wrong: %+v", got.Pulls)
 	}
 	if len(*seen) != 2 {
@@ -114,7 +117,7 @@ func TestMergedSincePages(t *testing.T) {
 		"repository(owner: $owner, name: $name)",
 		"pullRequests(states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}, first: 2, after: $cursor)",
 		"pageInfo { hasNextPage endCursor }",
-		"nodes { number mergedAt updatedAt body author { login } }",
+		"nodes { number mergedAt updatedAt headRefName body author { login } }",
 	} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query lacks %q:\n%s", want, q)
@@ -175,16 +178,19 @@ func TestCutBodyKeepsCharacters(t *testing.T) {
 // M4b: the worst-case page, 2 bodies of 65536 characters that all encode as
 // 6-byte escapes, plus the wrapper, fits maxBody, and page size 3 would not.
 func TestPullPageFitsCap(t *testing.T) {
-	if worst := pullPageSize*commentBodyMax*commentJSONWorst + commentPageWrapper; worst > maxBody {
+	const branchMax = 255 // GitHub's limit on a branch name, before the cut
+	perNode := commentBodyMax*commentJSONWorst + branchMax*commentJSONWorst
+	if worst := pullPageSize*perNode + commentPageWrapper; worst > maxBody {
 		t.Fatalf("worst page %d bytes over maxBody %d", worst, maxBody)
 	}
-	if worst := 3*commentBodyMax*commentJSONWorst + commentPageWrapper; worst <= maxBody {
+	if worst := 3*perNode + commentPageWrapper; worst <= maxBody {
 		t.Fatalf("page size 3 would fit (%d bytes), so the cap test proves nothing", worst)
 	}
 	fresh := pullSince.Add(time.Hour)
 	body := strings.Repeat(`\u0001`, commentBodyMax) // 6 bytes each on the wire
-	node := fmt.Sprintf(`{"number":%%d,"mergedAt":%q,"updatedAt":%q,"body":"%s","author":{"login":"alice"}}`,
-		fresh.Format(time.RFC3339), fresh.Format(time.RFC3339), body)
+	branch := strings.Repeat("b", branchMax)
+	node := fmt.Sprintf(`{"number":%%d,"mergedAt":%q,"updatedAt":%q,"headRefName":"%s","body":"%s","author":{"login":"alice"}}`,
+		fresh.Format(time.RFC3339), fresh.Format(time.RFC3339), branch, body)
 	var nodes []string
 	for i := 1; i <= pullPageSize; i++ {
 		nodes = append(nodes, fmt.Sprintf(node, i))
@@ -195,7 +201,8 @@ func TestPullPageFitsCap(t *testing.T) {
 	}
 	srv, _ := pullServer(t, 200, pagesOf(reply))
 	got, err := listerFor(t, srv).MergedSince(context.Background(), pullSince)
-	if err != nil || len(got.Pulls) != pullPageSize || len(got.Pulls[0].Body) != pullBodyMax {
+	if err != nil || len(got.Pulls) != pullPageSize || len(got.Pulls[0].Body) != pullBodyMax ||
+		got.Pulls[0].Branch != branch[:claims.MaxBranchBytes] {
 		t.Fatalf("pulls %d err %v", len(got.Pulls), err)
 	}
 }

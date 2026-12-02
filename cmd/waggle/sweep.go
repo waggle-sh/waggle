@@ -163,7 +163,7 @@ var sweepMerged = func(ctx context.Context, remote, repo, token string) func(con
 		}
 		out := make([]sweep.Merged, 0, len(list.Pulls))
 		for _, p := range list.Pulls {
-			out = append(out, sweep.Merged{Number: p.Number, Author: p.Author, MergedAt: p.MergedAt, Task: sweep.TaskOf(p.Body)})
+			out = append(out, sweep.Merged{Number: p.Number, Author: p.Author, Branch: p.Branch, MergedAt: p.MergedAt, Task: sweep.TaskOf(p.Body)})
 		}
 		if list.Truncated {
 			return out, sweep.ErrTruncated

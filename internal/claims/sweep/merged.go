@@ -60,7 +60,9 @@ func asciiFold(s string) string {
 
 // planMerged pairs each merged PR with the claim it may close: not a hive key,
 // in the snapshot and not expired by this plan, and claimed no later than the
-// merge. One claim is paired once, with the earliest such PR.
+// merge, and only for a PR authored by the claim's holder (ASCII fold) from the
+// branch the claim records. One claim is paired once, with the earliest such PR.
+// authors holds, per key, the first PR author who is not the holder.
 func planMerged(in Input, byKey map[string]store.Claim) (pairs []Release, authors map[string]string) {
 	ms := slices.Clone(in.Merged)
 	slices.SortStableFunc(ms, func(a, b Merged) int {
@@ -69,16 +71,28 @@ func planMerged(in Input, byKey map[string]store.Claim) (pairs []Release, author
 		}
 		return a.Number - b.Number
 	})
-	authors = map[string]string{}
+	authors, taken := map[string]string{}, map[string]bool{}
 	for _, m := range ms {
 		c, ok := byKey[m.Task]
 		if !ok || claims.IsHiveKey(m.Task) || c.Record.ClaimedAt.After(m.MergedAt) {
 			continue
 		}
-		if _, dup := authors[c.Key]; dup {
+		// Release needs the holder's own PR from the branch the claim records
+		// (none recorded: never). Both checks run before the duplicate slot, so
+		// an ineligible earlier PR cannot block an eligible later one.
+		if asciiFold(m.Author) != asciiFold(c.Record.Holder) {
+			if _, seen := authors[c.Key]; !seen {
+				authors[c.Key] = m.Author // a pr-not-holder report, no release
+			}
 			continue
 		}
-		authors[c.Key] = m.Author
+		if c.Record.Branch == "" || m.Branch != c.Record.Branch {
+			continue
+		}
+		if taken[c.Key] {
+			continue
+		}
+		taken[c.Key] = true
 		represented := false
 		for _, it := range in.Log {
 			represented = represented || (it.Entry.Key == c.Key && !it.Entry.At.Before(m.MergedAt))

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/waggle-sh/waggle/internal/claims"
 )
 
 // pullPageSize is how many pull request bodies one GraphQL page requests.
@@ -29,16 +31,17 @@ var pullsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $cursor: St
   repository(owner: $owner, name: $name) {
     pullRequests(states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}, first: %d, after: $cursor) {
       pageInfo { hasNextPage endCursor }
-      nodes { number mergedAt updatedAt body author { login } }
+      nodes { number mergedAt updatedAt headRefName body author { login } }
     }
   }
 }`, pullPageSize)
 
 // PullSummary is a merged pull request as the sweep reads it. Body is cut to
-// 4096 bytes.
+// 4096 bytes and Branch (the head branch) to claims.MaxBranchBytes.
 type PullSummary struct {
 	Number   int
 	Author   string
+	Branch   string
 	MergedAt time.Time
 	Body     string
 }
@@ -70,6 +73,7 @@ type pullsResponse struct {
 					MergedAt  *string `json:"mergedAt"`
 					UpdatedAt *string `json:"updatedAt"`
 					Body      string  `json:"body"`
+					Branch    string  `json:"headRefName"`
 					Author    *struct {
 						Login string `json:"login"`
 					} `json:"author"`
@@ -112,7 +116,8 @@ func (g *github) MergedSince(ctx context.Context, since time.Time) (PullList, er
 			if err != nil || merged.Before(since) {
 				continue
 			}
-			p := PullSummary{Number: n.Number, MergedAt: merged.UTC(), Body: cutBody(n.Body)}
+			p := PullSummary{Number: n.Number, MergedAt: merged.UTC(), Body: cutBody(n.Body),
+				Branch: claims.CapText(n.Branch, claims.MaxBranchBytes)}
 			if n.Author != nil {
 				p.Author = n.Author.Login
 			}

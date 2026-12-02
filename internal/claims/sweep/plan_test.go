@@ -25,7 +25,7 @@ func oidFor(s string) string {
 func mk(id string, renewed, expires time.Time) store.Claim {
 	key, _ := claims.KeyFor(claims.SourceBacklog, id)
 	ref, _ := claims.RefName(key)
-	rec := claims.Record{V: 1, Key: key, Source: claims.SourceBacklog, Task: id, Title: "t", Holder: "planted-holder",
+	rec := claims.Record{V: 1, Key: key, Source: claims.SourceBacklog, Task: id, Title: "t", Holder: "planted-holder", Branch: "br-" + id,
 		Lead: "lead", Workers: []string{}, Paths: []string{"secret/path"}, ClaimedAt: renewed, RenewedAt: renewed, ExpiresAt: expires}
 	return store.Claim{Key: key, Ref: ref, OID: oidFor(key), Record: rec}
 }

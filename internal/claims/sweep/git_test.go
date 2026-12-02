@@ -339,7 +339,7 @@ func TestEndToEndMergeRelease(t *testing.T) {
 	var since []time.Time
 	e.merged = func(_ context.Context, s time.Time) ([]Merged, error) {
 		since = append(since, s)
-		return []Merged{{Number: 5, Author: "somebody-else", MergedAt: t0.Add(-time.Minute), Task: e.live.Key}}, nil
+		return []Merged{pr(5, e.live, t0.Add(-time.Minute))}, nil
 	}
 	res := e.run(t)
 	if res.Released != 1 || refOID(t, e.remote, e.live.Ref) != "" {
