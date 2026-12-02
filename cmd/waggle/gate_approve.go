@@ -350,6 +350,7 @@ func (p prRun) approve(rep *gateReport, out scanOutcome, reason string) *gateRep
 	in := p.in
 	in.filter = true
 	in.keeperFilter = keeper
+	in.keeperEntry = entry
 	if _, err := scanRange(p.g, out.baseOID, out.headOID, in, again); err != nil {
 		return skip("rescan failed")
 	}

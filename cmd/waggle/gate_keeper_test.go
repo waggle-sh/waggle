@@ -231,6 +231,89 @@ func TestHeadKeeperInertWithoutApprovers(t *testing.T) {
 	}
 }
 
+// TestHeadKeeperWaivesMissingClaim is T-154 W1 to W6: the Head Keeper's
+// approval at head waives "no claim for <id>" only for a ticket whose every
+// bound commit changes task files under .waggle/hive/tasks/ alone.
+func TestHeadKeeperWaivesMissingClaim(t *testing.T) {
+	const waived = "no claim for T-009; waived by the Head Keeper alice at "
+	const missing = "no claim for T-009; claims must stay until merge"
+	add := func(files ...string) func(r gateRepo) {
+		return func(r gateRepo) {
+			for _, p := range files {
+				r.write(p, []byte("x\n"))
+			}
+			r.commit("T-009: more")
+		}
+	}
+	// The T-008 commit on a valid claim, then the claimless T-009 task file.
+	withClaim := func(r gateRepo) {
+		r.claimOn(8, []string{"x"}, "full", active, "docs")
+		r.write("docs/a.md", []byte("a\n"))
+		r.write("other.md", []byte("o\n"))
+		r.commit("T-008: docs and one file outside the claim")
+	}
+	cases := []struct {
+		name  string
+		file  string // the T-009 commit's file; default is the task file
+		more  func(r gateRepo)
+		login string
+		stale bool // the approval names another head
+		code  int
+		want  []string
+		not   []string
+	}{
+		{name: "W1 task file waived", login: "alice", code: 0, want: []string{"leases: ok", waived}, not: []string{missing}},
+		{name: "W2 second commit outside task files", more: add("README.md"), login: "alice", code: 1,
+			want: []string{missing}, not: []string{waived}},
+		{name: "W3 listed approver who is not the Head Keeper", login: "bob", code: 1,
+			want: []string{missing}, not: []string{waived}},
+		{name: "W4 other ticket keeps its checks", more: withClaim, login: "alice", code: 1,
+			want: []string{waived, "file=other.md::leases: T-008: path is outside the claim directories"},
+			not:  []string{missing, "file=docs/a.md"}},
+		{name: "W5 approval at an older head", login: "alice", stale: true, code: 1,
+			want: []string{missing, noApproval}, not: []string{waived}},
+		{name: "W6 reviews file", file: ".waggle/hive/reviews/T-009-x.md", login: "alice", code: 1,
+			want: []string{missing}, not: []string{waived}},
+		{name: "W6 TASKS case variant", file: ".waggle/hive/TASKS/T-009.md", login: "alice", code: 1,
+			want: []string{missing}, not: []string{waived}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newGateRepo(t)
+			r.write("README.md", []byte("hive\n"))
+			r.write(layout.Decisions, gateLog(1))
+			r.write(layout.Config, []byte(keeperConfig))
+			r.commit("init")
+			r.git("checkout", "-q", "-b", "branch")
+			file := tc.file
+			if file == "" {
+				file = ".waggle/hive/tasks/T-009.md"
+			}
+			r.write(file, []byte("brief\n"))
+			r.commit("T-009: brief")
+			if tc.more != nil {
+				tc.more(r)
+			}
+			head := r.head()
+			if tc.stale {
+				head = otherHead
+			}
+			useFake(t, &fakeReviews{rv: forge.PRReviews{Reviews: []forge.Review{approval(1, tc.login, "APPROVED", head)}}})
+			code, out := r.runWith(prEnv(writeEvent(t, r.head(), "x", apprBody)), "leases")
+			bad := code != tc.code
+			for _, w := range tc.want {
+				bad = bad || !strings.Contains(out, w)
+			}
+			for _, w := range tc.not {
+				bad = bad || strings.Contains(out, w)
+			}
+			if bad {
+				t.Errorf("exit %d, want %d\n%s", code, tc.code, out)
+			}
+		})
+	}
+}
+
 func TestKeeperPath(t *testing.T) {
 	cases := map[string]bool{
 		".waggle/hive/DECISIONS.md":   true,
