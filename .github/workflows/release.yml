@@ -9,6 +9,7 @@
 # checkout: an untracked file there would stamp vcs.modified=true.
 # The smoke job (T-153) installs those archives through install.sh on linux and
 # macOS and runs init and the gate before the draft opens.
+# The smoke-published job (T-155) installs the published release from its real URL before consumer bumps.
 #
 # When the Head Keeper publishes a release, the upgrade-consumers job (T-102)
 # walks docs/consumers/hives.yml and runs `waggle upgrade --apply --pr` in each
@@ -201,7 +202,6 @@ jobs:
       TAG: ${{ github.ref_name }}
       TAG_SHA: ${{ needs.build.outputs.tag-sha }}
       REPO: ${{ github.repository }}
-      GH_TOKEN: ${{ github.token }}
       GIT_AUTHOR_NAME: smoke
       GIT_AUTHOR_EMAIL: smoke@example.invalid
       GIT_COMMITTER_NAME: smoke
@@ -286,7 +286,7 @@ jobs:
             exit 1
           fi
           wf=.github/workflows/waggle-gate.yml
-          refs="$(grep -o 'waggle-sh/waggle/gate@[^ ]*' "$wf" | LC_ALL=C sort -u)"
+          refs="$(grep -o 'waggle-sh/waggle/gate@[^ ]*' "$wf" | LC_ALL=C sort -u || true)"
           if [ "$refs" != "waggle-sh/waggle/gate@$TAG_SHA" ]; then
             echo "::error::gate workflow pins '$refs', want waggle-sh/waggle/gate@$TAG_SHA"
             exit 1
@@ -298,6 +298,8 @@ jobs:
           fi
 
       - name: Check the pinned gate Action exists
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if ! gh api "repos/$REPO/contents/gate/action.yml?ref=$TAG_SHA" > /dev/null; then
@@ -385,9 +387,42 @@ jobs:
             --notes "Draft built from $TAG by the release workflow. Check SHA256SUMS before publishing." \
             "${files[@]}"
 
+  # Checks only the install and the version from the real release URL. It does
+  # not rerun init or the gate: the draft smoke covered those on the same bytes.
+  smoke-published:
+    name: smoke-published
+    if: github.event_name == 'release' && !github.event.release.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Install the published release and check the version
+        run: |
+          set -euo pipefail
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::tag $TAG is not vMAJOR.MINOR.PATCH[-PRERELEASE]"
+            exit 1
+          fi
+          version="${TAG#v}"
+          WAGGLE_VERSION="$version" WAGGLE_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          got="$("$RUNNER_TEMP/bin/waggle" version)"
+          if [ "$got" != "waggle v$version" ]; then
+            echo "::error::installed CLI prints '$got', want 'waggle v$version'"
+            exit 1
+          fi
+
   upgrade-consumers:
     name: upgrade-consumers
     if: github.event_name == 'release' && !github.event.release.draft
+    needs: smoke-published
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
