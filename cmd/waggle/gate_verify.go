@@ -255,6 +255,7 @@ type scanInput struct {
 	// keeperFilter drops tier3 and outside_lease findings on hive paths; set
 	// only after the Head Keeper's approval counts (T-056).
 	keeperFilter bool
+	keeperEntry  string // the Head Keeper's approver entry, for the T-154 waiver
 }
 
 // scanOutcome is what a pass learned beyond its findings.
@@ -297,7 +298,7 @@ func scanRange(g gitRunner, base, head string, in scanInput, rep *gateReport) (s
 	s := commitScan{g: g, comb: cb, now: time.Now(), rep: rep, claims: map[string]claimLookup{},
 		baseOID: baseOID, policy: policy, branch: in.branchID, head: in.head, bound: map[string]string{},
 		approvable: approvablePath(policy), filter: in.filter,
-		keeper: keeperPath, keeperFilter: in.keeperFilter,
+		keeper: keeperPath, keeperFilter: in.keeperFilter, keeperEntry: in.keeperEntry, notTask: map[string]bool{},
 		signed: func() (keeperSig, error) { return headKeeperSigned(g, baseOID, headOID, approvers) }}
 	res := scanOutcome{baseOID: baseOID, headOID: headOID, approvers: approvers, mode: mode}
 	if err := s.scan(mb, headOID); err != nil {

@@ -122,6 +122,13 @@ type commitScan struct {
 	keeper       func(string) bool // paths only the Head Keeper can pass; nil means none
 	keeperFilter bool              // drop tier3 and outside_lease findings on keeper paths
 	keeperHit    bool              // a tier3 or outside_lease finding on a keeper path was seen
+	keeperEntry  string            // the Head Keeper's approver entry; set with keeperFilter (T-154)
+
+	// noClaim holds tickets with no claim, reported at the end of the scan under
+	// keeperFilter; notTask marks tickets with a bound commit that changes more
+	// than task files (T-154).
+	noClaim []string
+	notTask map[string]bool
 
 	// signed reports, once per scan, whether the Head Keeper signed the head
 	// commit (T-071); nil means never. A signed head drops tier3 and
@@ -259,6 +266,9 @@ func (s *commitScan) scan(mb, head string) error {
 		for _, ch := range changes {
 			s.maxTier = max(s.maxTier, s.policy.RequiredMinTier(ch.Path))
 		}
+		if id := s.bound[c.oid]; id != "" && !taskFilesOnly(changes) {
+			s.notTask[id] = true
+		}
 		// A task file edit that changes only its stage line needs no claim
 		// directory and no approval (T-106, docs/gate.md sections 5 and 6).
 		changes, err = dropStageOnly(s.g, diffFrom, changes, s.policy)
@@ -291,8 +301,31 @@ func (s *commitScan) scan(mb, head string) error {
 			}
 		}
 	}
+	// T-154: the Head Keeper's approval waives a missing claim only for a ticket
+	// whose every bound commit changes task files alone.
+	for _, id := range s.noClaim {
+		if s.notTask[id] {
+			s.rep.fail(checkLeases, "", noClaimMsg(id))
+		} else {
+			s.rep.warn(checkLeases, fmt.Sprintf("no claim for %s; waived by the Head Keeper %s at %.12s", id, s.keeperEntry, head))
+		}
+	}
 	return nil
 }
+
+// taskPrefix is the exact-case part of the hive a missing claim can be waived for.
+const taskPrefix = ".waggle/hive/tasks/"
+
+// taskFilesOnly reports whether every change is a regular file under taskPrefix
+// that a keeper approval can pass; a symlink or submodule on either side is not.
+func taskFilesOnly(changes []comb.Change) bool {
+	regular := func(m string) bool { return m == "100644" || m == "100755" || m == "000000" }
+	return !slices.ContainsFunc(changes, func(ch comb.Change) bool {
+		return !keeperPath(ch.Path) || !strings.HasPrefix(ch.Path, taskPrefix) || !regular(ch.OldMode) || !regular(ch.NewMode)
+	})
+}
+
+func noClaimMsg(id string) string { return "no claim for " + id + "; claims must stay until merge" }
 
 // isBaseMerge reports whether c is an update from the base branch: two
 // parents, and the only merge-base of c and the base tip is its second parent.
@@ -377,7 +410,11 @@ func (s *commitScan) claimFor(id string) (claimLookup, error) {
 	l, err := s.comb.ReadClaim(s.g.ctx, id)
 	switch {
 	case errors.Is(err, comb.ErrNotFound):
-		s.rep.fail(checkLeases, "", "no claim for "+id+"; claims must stay until merge")
+		if s.keeperFilter {
+			s.noClaim = append(s.noClaim, id)
+		} else {
+			s.rep.fail(checkLeases, "", noClaimMsg(id))
+		}
 	case errors.Is(err, comb.ErrMalformedClaim):
 		s.rep.fail(checkLeases, "", id+": "+err.Error())
 	case err != nil:
