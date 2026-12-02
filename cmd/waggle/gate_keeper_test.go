@@ -231,7 +231,8 @@ func TestHeadKeeperInertWithoutApprovers(t *testing.T) {
 	}
 }
 
-// TestHeadKeeperWaivesMissingClaim is T-154 W1 to W6: the Head Keeper's
+// TestHeadKeeperWaivesMissingClaim is T-154 W1 to W6 (W6 also covers a
+// symlink and a gitlink under the task prefix): the Head Keeper's
 // approval at head waives "no claim for <id>" only for a ticket whose every
 // bound commit changes task files under .waggle/hive/tasks/ alone.
 func TestHeadKeeperWaivesMissingClaim(t *testing.T) {
@@ -255,6 +256,7 @@ func TestHeadKeeperWaivesMissingClaim(t *testing.T) {
 	cases := []struct {
 		name  string
 		file  string // the T-009 commit's file; default is the task file
+		mode  string // when set, the task file is added through the index with this mode
 		more  func(r gateRepo)
 		login string
 		stale bool // the approval names another head
@@ -276,6 +278,10 @@ func TestHeadKeeperWaivesMissingClaim(t *testing.T) {
 			want: []string{missing}, not: []string{waived}},
 		{name: "W6 TASKS case variant", file: ".waggle/hive/TASKS/T-009.md", login: "alice", code: 1,
 			want: []string{missing}, not: []string{waived}},
+		{name: "W6 symlink under tasks", mode: "120000", login: "alice", code: 1,
+			want: []string{missing}, not: []string{waived}},
+		{name: "W6 gitlink under tasks", mode: "160000", login: "alice", code: 1,
+			want: []string{missing}, not: []string{waived}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -289,8 +295,21 @@ func TestHeadKeeperWaivesMissingClaim(t *testing.T) {
 			if file == "" {
 				file = ".waggle/hive/tasks/T-009.md"
 			}
-			r.write(file, []byte("brief\n"))
-			r.commit("T-009: brief")
+			switch tc.mode {
+			case "":
+				r.write(file, []byte("brief\n"))
+				r.commit("T-009: brief")
+			default:
+				// Built in the index, so no symlink or submodule checkout is
+				// needed; the blob file stays untracked.
+				oid := "1111111111111111111111111111111111111111"
+				if tc.mode == "120000" {
+					r.write("link-target.txt", []byte("T-008.md"))
+					oid = r.git("hash-object", "-w", "link-target.txt")
+				}
+				r.git("update-index", "--add", "--cacheinfo", tc.mode+","+oid+","+file)
+				r.git("commit", "-q", "-m", "T-009: brief")
+			}
 			if tc.more != nil {
 				tc.more(r)
 			}
