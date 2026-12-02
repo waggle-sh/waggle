@@ -274,8 +274,13 @@ jobs:
           cd "$fix"
           git init -q
           git commit -q --allow-empty -m "fixture root"
-          out="$(waggle init --gate-only 2>&1)"
+          rc=0
+          out="$(waggle init --gate-only 2>&1)" || rc=$?
           printf '%s\n' "$out"
+          if [ "$rc" != 0 ]; then
+            echo "::error::waggle init --gate-only exited $rc; the build has no usable gate pin"
+            exit 1
+          fi
           if printf '%s\n' "$out" | grep -q '\[warn\]'; then
             echo "::error::waggle init printed a [warn] line"
             exit 1
