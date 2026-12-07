@@ -40,6 +40,15 @@ const (
 	inRace                                 = "race"
 )
 
+// The mirror writes the label "claimed" and a sticky comment whose first line
+// is "<!-- waggle:claim v1 key=KEY -->" (internal/claims/mirror, ClaimedLabel
+// and Marker), as the writer's own login.
+const (
+	mirrorLabel = "claimed"
+	stickyHead  = "<!-- waggle:claim v1 key="
+	stickyTail  = " -->"
+)
+
 // who has this? phrases for line 7: a fixed literal list, never read from data.
 var whoPhrases = []string{"who has", "who is on", "anyone on", "is anyone working on", "who's working on"}
 
@@ -62,8 +71,15 @@ type pull struct {
 }
 
 type msg struct {
-	ts                time.Time
-	typ, id, tool, tx string
+	ts                      time.Time
+	file, typ, id, tool, tx string
+}
+
+// tev is one timeline event that shows the mirror: a claimed label change (key
+// empty) or a sticky comment of one claim key.
+type tev struct {
+	at  time.Time
+	key string
 }
 
 type raceResult struct {
@@ -82,12 +98,13 @@ type data struct {
 	skipped    map[string]int // files over the size cap, per input
 	refused    int            // names with "..", symlinks, odd file kinds
 	unparsed   int
+	bad        map[string]int // refused, unparsed and unreadable files and lines, per input
 	recs       map[string][]claims.Record
 	hiveKeys   []string
 	badRecs    []string
 	log        []claims.LogEntry
-	issues     map[int]bool // number to closed
-	timelines  map[int][]time.Time
+	issues     map[int]time.Time // number to closed_at, zero while open or unknown
+	timelines  map[int][]tev
 	prs        []pull
 	chat, mail []msg
 	tasks      map[string]bool // lower-case id to done
@@ -95,6 +112,7 @@ type data struct {
 	holds      []hold
 	chatLines  int
 	mailLines  int
+	week2Chat  int // in-window chat lines on day 8 or later
 }
 
 type result struct {
@@ -117,7 +135,7 @@ func (d *data) readFile(input string, parts ...string) ([]byte, bool) {
 	p := d.dir
 	for _, s := range parts {
 		if !plainName(s) {
-			d.refused++
+			d.refuse(input)
 			return nil, false
 		}
 		p = filepath.Join(p, s)
@@ -125,39 +143,65 @@ func (d *data) readFile(input string, parts ...string) ([]byte, bool) {
 	fi, err := os.Lstat(p)
 	switch {
 	case err != nil:
+		if !os.IsNotExist(err) {
+			d.bad[input]++
+		}
 		return nil, false
 	case !fi.Mode().IsRegular():
-		d.refused++
+		d.refuse(input)
 		return nil, false
 	case fi.Size() > maxFile:
 		d.skipped[input]++
 		return nil, false
 	}
 	b, err := os.ReadFile(p)
+	if err != nil {
+		d.bad[input]++
+	}
 	return b, err == nil
 }
 
+// refuse counts a refused name or file kind against an input.
+func (d *data) refuse(input string) {
+	d.refused++
+	d.bad[input]++
+}
+
+// unparse counts an unparsed or malformed file or line against an input.
+func (d *data) unparse(input string) {
+	d.unparsed++
+	d.bad[input]++
+}
+
 // names lists the plain, non-symlink entries of a folder under dir.
-func (d *data) names(dirsOnly bool, parts ...string) ([]string, bool) {
+func (d *data) names(input string, dirsOnly bool, parts ...string) ([]string, bool) {
 	p := filepath.Join(append([]string{d.dir}, parts...)...)
 	fi, err := os.Lstat(p)
-	if err != nil || !fi.IsDir() {
+	if err != nil {
+		if !os.IsNotExist(err) {
+			d.bad[input]++
+		}
+		return nil, false
+	}
+	if !fi.IsDir() {
+		d.refuse(input)
 		return nil, false
 	}
 	es, err := os.ReadDir(p)
 	if err != nil {
+		d.bad[input]++
 		return nil, false
 	}
 	var out []string
 	for _, e := range es {
 		if !plainName(e.Name()) || e.Type()&os.ModeSymlink != 0 {
-			d.refused++
+			d.refuse(input)
 			continue
 		}
 		if e.IsDir() == dirsOnly {
 			out = append(out, e.Name())
 		} else {
-			d.refused++
+			d.refuse(input)
 		}
 	}
 	return out, true
@@ -188,7 +232,7 @@ func (d *data) load() {
 			if e, err := claims.ParseLogEntry([]byte(ln)); err == nil {
 				d.log = append(d.log, e)
 			} else {
-				d.unparsed++
+				d.unparse(inLog)
 			}
 		}
 	}
@@ -199,20 +243,22 @@ func (d *data) load() {
 	d.loadTasks()
 	if b, ok := d.readFile(inRace, "race.json"); ok {
 		d.have[inRace] = true
-		decode(b, &d.race)
+		if !decode(b, &d.race) {
+			d.unparse(inRace)
+		}
 	}
 	d.buildHolds()
 }
 
 func (d *data) loadClaims() {
-	keys, ok := d.names(true, inClaims)
+	keys, ok := d.names(inClaims, true, inClaims)
 	d.have[inClaims] = ok
 	for _, k := range keys {
 		if claims.IsHiveKey(k) {
-			d.hiveKeys = append(d.hiveKeys, k)
+			d.hiveKeys = append(d.hiveKeys, claims.CapText(k, maxTitle))
 			continue
 		}
-		files, _ := d.names(false, inClaims, k)
+		files, _ := d.names(inClaims, false, inClaims, k)
 		for _, f := range files {
 			b, ok := d.readFile(inClaims, inClaims, k, f)
 			if !ok {
@@ -221,7 +267,8 @@ func (d *data) loadClaims() {
 			if r, err := claims.ParseRecord(b, k); err == nil {
 				d.recs[k] = append(d.recs[k], r)
 			} else {
-				d.badRecs = append(d.badRecs, k)
+				d.badRecs = append(d.badRecs, claims.CapText(k, maxTitle))
+				d.unparse(inClaims)
 			}
 		}
 	}
@@ -232,34 +279,66 @@ func (d *data) loadIssues() {
 		var rows []struct {
 			Number int    `json:"number"`
 			State  string `json:"state"`
+			Closed string `json:"closed_at"`
 		}
 		if decode(b, &rows) {
 			d.have[inIssues] = true
 			for _, r := range rows {
-				d.issues[r.Number] = r.State == "closed"
+				d.issues[r.Number] = time.Time{}
+				if r.State == "closed" {
+					d.issues[r.Number] = ptime(r.Closed)
+				}
 			}
+		} else {
+			d.unparse(inIssues)
 		}
 	}
-	names, ok := d.names(false, inTimelines)
+	names, ok := d.names(inTimelines, false, inTimelines)
 	d.have[inTimelines] = ok
 	for _, n := range names {
 		var num int
 		if _, err := fmt.Sscanf(n, "%d.json", &num); err != nil || fmt.Sprintf("%d.json", num) != n {
+			d.refuse(inTimelines)
 			continue
 		}
 		b, ok := d.readFile(inTimelines, inTimelines, n)
-		var evs []struct {
-			Created string `json:"created_at"`
-			Updated string `json:"updated_at"`
-		}
-		if !ok || !decode(b, &evs) {
+		if !ok {
 			continue
 		}
-		d.timelines[num] = []time.Time{}
+		var evs []struct {
+			Event   string `json:"event"`
+			Created string `json:"created_at"`
+			Updated string `json:"updated_at"`
+			Body    string `json:"body"`
+			Label   struct {
+				Name string `json:"name"`
+			} `json:"label"`
+			User struct {
+				Login string `json:"login"`
+			} `json:"user"`
+		}
+		if !decode(b, &evs) {
+			d.unparse(inTimelines)
+			continue
+		}
+		d.timelines[num] = []tev{}
 		for _, e := range evs {
-			for _, s := range []string{e.Created, e.Updated} {
-				if t := ptime(s); !t.IsZero() {
-					d.timelines[num] = append(d.timelines[num], t)
+			switch {
+			case (e.Event == "labeled" || e.Event == "unlabeled") && e.Label.Name == mirrorLabel:
+				if t := ptime(e.Created); !t.IsZero() {
+					d.timelines[num] = append(d.timelines[num], tev{at: t})
+				}
+			case e.Event == "commented" && d.queens[strings.ToLower(e.User.Login)]:
+				first, _, _ := strings.Cut(e.Body, "\n")
+				first = strings.TrimSuffix(first, "\r")
+				if !strings.HasPrefix(first, stickyHead) || !strings.HasSuffix(first, stickyTail) {
+					continue
+				}
+				key := strings.TrimSuffix(strings.TrimPrefix(first, stickyHead), stickyTail)
+				for _, s := range []string{e.Created, e.Updated} {
+					if t := ptime(s); !t.IsZero() {
+						d.timelines[num] = append(d.timelines[num], tev{t, key})
+					}
 				}
 			}
 		}
@@ -278,7 +357,11 @@ func (d *data) loadPRs() {
 		Closed  string `json:"closed_at"`
 		Merged  string `json:"merged_at"`
 	}
-	if !ok || !decode(b, &rows) {
+	if !ok {
+		return
+	}
+	if !decode(b, &rows) {
+		d.unparse(inPRs)
 		return
 	}
 	d.have[inPRs] = true
@@ -291,7 +374,7 @@ func (d *data) loadPRs() {
 // loadMsgs reads the JSON lines of every file in chat/ or mail/ and returns
 // the lines inside the window and the number of lines read.
 func (d *data) loadMsgs(input string) ([]msg, int) {
-	files, ok := d.names(false, input)
+	files, ok := d.names(input, false, input)
 	d.have[input] = ok
 	var out []msg
 	lines := 0
@@ -312,12 +395,15 @@ func (d *data) loadMsgs(input string) ([]msg, int) {
 				Text string `json:"text"`
 			}
 			if !decode([]byte(ln), &w) || ptime(w.TS).IsZero() {
-				d.unparsed++
+				d.unparse(input)
 				continue
 			}
 			lines++
-			if m := (msg{ptime(w.TS), w.Type, w.ID, w.Tool, w.Text}); d.inWindow(m.ts) {
+			if m := (msg{ptime(w.TS), f, w.Type, w.ID, w.Tool, w.Text}); d.inWindow(m.ts) {
 				out = append(out, m)
+				if input == inChat && d.dayOf(m.ts) >= 8 {
+					d.week2Chat++
+				}
 			}
 		}
 	}
@@ -325,7 +411,7 @@ func (d *data) loadMsgs(input string) ([]msg, int) {
 }
 
 func (d *data) loadTasks() {
-	names, ok := d.names(false, inTasks)
+	names, ok := d.names(inTasks, false, inTasks)
 	d.have[inTasks] = ok
 	for _, n := range names {
 		b, ok := d.readFile(inTasks, inTasks, n)
@@ -334,7 +420,7 @@ func (d *data) loadTasks() {
 		}
 		fm, err := source.ParseFrontMatter(b)
 		if err != nil {
-			d.unparsed++
+			d.unparse(inTasks)
 			continue
 		}
 		id, _ := fm.Scalar("id")
@@ -399,6 +485,9 @@ func (d *data) need(inputs ...string) string {
 		}
 		if n := d.skipped[in]; n > 0 {
 			return fmt.Sprintf("%d %s files over 64 KiB skipped", n, in)
+		}
+		if n := d.bad[in]; n > 0 {
+			return fmt.Sprintf("%d %s files or lines refused, unparsed or unreadable", n, in)
 		}
 	}
 	return ""
@@ -533,7 +622,8 @@ func (d *data) line2() result {
 			}
 		}
 	}
-	staged := d.have[inRace] && d.race.Winners == 1 && d.race.Refusals == 49 && d.race.Repo != "" && d.race.Date != ""
+	raceDay := ptime(d.race.Date + "T00:00:00Z")
+	staged := d.have[inRace] && d.race.Winners == 1 && d.race.Refusals == 49 && d.race.Repo != "" && !raceDay.IsZero()
 	n := fmt.Sprint(refusals)
 	switch {
 	case unnamed > 0:
@@ -541,27 +631,29 @@ func (d *data) line2() result {
 	case refusals == 0 && !staged:
 		return fail(n, "no race recorded")
 	case staged:
-		return result{true, n, "refusals name holders; staged race " + d.race.Date + " in " + claims.CapText(d.race.Repo, maxTitle), nil}
+		return result{true, n, "refusals name holders; staged race " + raceDay.Format("2006-01-02") + " in " + claims.CapText(d.race.Repo, maxTitle), nil}
 	}
 	return result{true, n, "refusals name holders; real race recorded", nil}
 }
 
-// done reports whether the task behind a key is finished at time t.
+// done reports whether the task behind a key was finished at time t: a merged
+// pull request naming it at or before t, or, for a GitHub issue, closed_at at
+// or before t. The head status of a task file is never used: it says nothing
+// about t.
 func (d *data) done(key string, t time.Time) bool {
+	nums := map[int]bool{}
 	for _, rs := range d.recs[key] {
-		if rs.Source == claims.SourceBacklog && d.tasks[strings.ToLower(rs.Task)] || rs.Source == claims.SourceGitHub && d.issues[rs.Issue] {
-			return true
+		if rs.Source == claims.SourceGitHub {
+			nums[rs.Issue] = true
 		}
 	}
 	if strings.HasPrefix(key, "gh-") {
 		var n int
 		fmt.Sscanf(key, "gh-%d", &n)
-		if d.issues[n] {
-			return true
-		}
+		nums[n] = true
 	}
-	for id, isDone := range d.tasks {
-		if k, _ := claims.KeyFor(claims.SourceBacklog, id); k == key && isDone {
+	for n := range nums {
+		if c := d.issues[n]; !c.IsZero() && !c.After(t) {
 			return true
 		}
 	}
@@ -591,10 +683,14 @@ func (d *data) line3() result {
 	return result{len(keys) <= 3, fmt.Sprint(len(keys)), "expired while open, at most 3", dedupeSorted(keys)}
 }
 
-func firstAtOrAfter(ts []time.Time, t time.Time) (time.Duration, bool) {
+// firstAtOrAfter finds the first mirror event for key at or after t.
+func firstAtOrAfter(ts []tev, key string, t time.Time) (time.Duration, bool) {
 	best, found := time.Duration(0), false
 	for _, e := range ts {
-		if dd := e.Sub(t); dd >= 0 && (!found || dd < best) {
+		if e.key != "" && e.key != key {
+			continue
+		}
+		if dd := e.at.Sub(t); dd >= 0 && (!found || dd < best) {
 			best, found = dd, true
 		}
 	}
@@ -613,7 +709,7 @@ func (d *data) line4() result {
 			continue
 		}
 		ts, ok := d.timelines[h.issue]
-		lag, seen := firstAtOrAfter(ts, h.claimed)
+		lag, seen := firstAtOrAfter(ts, h.key, h.claimed)
 		if !ok || !seen {
 			late = append(late, h.key)
 			continue
@@ -627,7 +723,7 @@ func (d *data) line4() result {
 			if c.IsZero() {
 				continue
 			}
-			if dd, seen := firstAtOrAfter(ts, c); !seen || dd > driftMax {
+			if dd, seen := firstAtOrAfter(ts, h.key, c); !seen || dd > driftMax {
 				late = append(late, h.key)
 			}
 		}
@@ -639,6 +735,16 @@ func (d *data) line4() result {
 	late = dedupeSorted(late)
 	why := fmt.Sprintf("median lag seconds, %d changes over 16 minutes", len(late))
 	return result{med < lagMax && len(late) == 0, fmt.Sprintf("%g", med), why, late}
+}
+
+// holderOf reports whether login holds a claim record of key.
+func (d *data) holderOf(key, login string) bool {
+	for _, r := range d.recs[key] {
+		if strings.EqualFold(r.Holder, login) {
+			return true
+		}
+	}
+	return false
 }
 
 // line5: a release logged within 25 minutes of each merge.
@@ -659,7 +765,7 @@ func (d *data) line5() result {
 			total++
 			hit := false
 			for _, e := range d.log {
-				if e.Key == k && !e.At.Before(p.merge) && e.At.Sub(p.merge) <= mergeSlack {
+				if e.Key == k && (e.Reason == claims.ReasonReleased || e.Reason == claims.ReasonMerged) && d.holderOf(k, e.Holder) && !e.At.Before(p.merge) && e.At.Sub(p.merge) <= mergeSlack {
 					hit = true
 				}
 			}
@@ -681,18 +787,27 @@ func (d *data) line6() result {
 	if w := d.need(inChat); w != "" {
 		return fail("0", w)
 	}
-	calls := map[string]msg{}
+	calls := map[string]msg{} // keyed by file and id: two queens reuse ids
+	unpaired := 0
 	var secs []float64
 	for _, m := range d.chat {
+		k := m.file + "\x00" + m.id
 		switch {
 		case m.typ == "call" && toolNames[m.tool] && m.id != "":
-			calls[m.id] = m
+			if _, dup := calls[k]; dup {
+				unpaired++ // the earlier call never got a result
+			}
+			calls[k] = m
 		case m.typ == "result" && m.id != "":
-			if c, ok := calls[m.id]; ok && !m.ts.Before(c.ts) {
+			if c, ok := calls[k]; ok && !m.ts.Before(c.ts) {
 				secs = append(secs, m.ts.Sub(c.ts).Seconds())
-				delete(calls, m.id)
+				delete(calls, k)
 			}
 		}
+	}
+	unpaired += len(calls)
+	if unpaired > 0 {
+		return fail("0", fmt.Sprintf("%d tool calls with no result", unpaired))
 	}
 	if len(secs) == 0 {
 		return fail("0", "no claim, release, next or renew call with a result")
@@ -705,6 +820,9 @@ func (d *data) line6() result {
 func (d *data) line7() result {
 	if w := d.need(inChat, inMail); w != "" {
 		return fail("0", w)
+	}
+	if d.week2Chat == 0 {
+		return fail("0", "no chat line in days 8 to 14, so week 2 is not covered")
 	}
 	week1, week2 := 0, 0
 	for _, m := range append(append([]msg{}, d.chat...), d.mail...) {
@@ -748,15 +866,20 @@ func (d *data) line8() result {
 			}
 		}
 	}
+	queenPRs := 0
 	for _, p := range d.prs {
-		if !d.queens[p.user] || !d.inWindow(p.created) {
+		if !d.queens[strings.ToLower(p.user)] || !d.inWindow(p.created) {
 			continue
 		}
+		queenPRs++
 		for _, k := range d.namedKeys(p) {
 			if len(d.recs[k]) == 0 {
 				keys = append(keys, fmt.Sprintf("%s (pr %d)", k, p.num))
 			}
 		}
+	}
+	if queenPRs == 0 {
+		return fail("0", "no pull request in the window by a queen login, so the check proves nothing")
 	}
 	keys = dedupeSorted(keys)
 	return result{len(keys) == 0, fmt.Sprint(len(keys)), "pick exceptions", keys}
@@ -826,10 +949,40 @@ func (d *data) report(repo, text string, rs []result) string {
 	b.WriteString("line 7 counts one person's two queens, so it proves less than a second human would\n")
 	for i, r := range rs {
 		if !r.ok && len(r.keys) > 0 {
-			fmt.Fprintf(&b, "failing keys, line %d: %s\n", i+1, strings.Join(r.keys, ", "))
+			fmt.Fprintf(&b, "failing keys, line %d: %s\n", i+1, strings.Join(capAll(r.keys), ", "))
 		}
 	}
 	return b.String()
+}
+
+func capAll(s []string) []string {
+	out := make([]string, len(s))
+	for i, v := range s {
+		out[i] = claims.CapText(v, maxTitle)
+	}
+	return out
+}
+
+// reportPathOK refuses a report file that is a symlink or lies inside the data
+// folder, so the run can never change what it reads.
+func reportPathOK(dir, report string) bool {
+	if fi, err := os.Lstat(report); err == nil && !fi.Mode().IsRegular() {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	abs, err := filepath.Abs(report)
+	if err != nil {
+		return false
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, filepath.Join(parent, filepath.Base(abs)))
+	return err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func (d *data) recordCount() int {
@@ -866,16 +1019,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	d := &data{dir: *dir, start: s, end: e.Add(day), queens: map[string]bool{}, have: map[string]bool{},
-		skipped: map[string]int{}, recs: map[string][]claims.Record{}, issues: map[int]bool{},
-		timelines: map[int][]time.Time{}, tasks: map[string]bool{}}
+		skipped: map[string]int{}, bad: map[string]int{}, recs: map[string][]claims.Record{}, issues: map[int]time.Time{},
+		timelines: map[int][]tev{}, tasks: map[string]bool{}}
 	for _, q := range strings.Split(*queens, ",") {
-		d.queens[strings.TrimSpace(q)] = true
+		d.queens[strings.ToLower(strings.TrimSpace(q))] = true
 	}
 	d.load()
 	rs := d.lines()
 	text, all := render(rs)
 	fmt.Fprint(stdout, text)
 	if *reportPath != "" {
+		if !reportPathOK(*dir, *reportPath) {
+			fmt.Fprintln(stderr, "measure: the report path is inside the data folder or a symlink")
+			return 2
+		}
 		if err := os.WriteFile(*reportPath, []byte(d.report(*repo, text, rs)), 0o644); err != nil {
 			fmt.Fprintln(stderr, "measure: cannot write the report")
 			return 2

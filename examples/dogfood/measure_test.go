@@ -163,18 +163,68 @@ func TestB3(t *testing.T) {
 	expect(t, d, 3, "fail")
 	e := fixture(t)
 	appendTo(t, e, "claim-log.jsonl", exp("bl-demo-1")+exp("bl-demo-1")+exp("bl-demo-1")+exp("bl-demo-1"))
-	expect(t, e, 3, "pass") // DEMO-1 is done and merged
+	expect(t, e, 3, "pass") // a PR for DEMO-1 merged before the expiries
+}
+
+// TestB3Timing: only a merged PR at or before the entry, or an issue closed at
+// or before it, closes a task. The task file status at the head is not used.
+func TestB3Timing(t *testing.T) {
+	exp := func(k, at string) string {
+		return strings.Repeat(fmt.Sprintf(`{"v":1,"key":%q,"holder":"queen-a","reason":"expired","at":%q}`+"\n", k, at), 4)
+	}
+	setup := func() string {
+		d := fixture(t)
+		put(t, d, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: Done\n---\n")
+		put(t, d, "prs.json", `[{"number":22,"state":"closed","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z","closed_at":"2026-12-13T09:00:00Z","merged_at":"2026-12-13T09:00:00Z"}]`)
+		return d
+	}
+	d := setup()
+	appendTo(t, d, "claim-log.jsonl", exp("bl-demo-2", "2026-12-11T10:00:00Z"))
+	expect(t, d, 3, "fail") // expiry on day 3, merged and Done only on day 5
+	e := setup()
+	appendTo(t, e, "claim-log.jsonl", exp("bl-demo-2", "2026-12-14T10:00:00Z"))
+	expect(t, e, 3, "pass") // merged before the expiry
+	f := fixture(t)
+	appendTo(t, f, "claim-log.jsonl", exp("gh-12", "2026-12-11T10:00:00Z"))
+	expect(t, f, 3, "fail") // issue 12 closed at 11:10, after the expiry
+	g := fixture(t)
+	appendTo(t, g, "claim-log.jsonl", exp("gh-12", "2026-12-11T12:00:00Z"))
+	expect(t, g, 3, "pass") // closed before the expiry
 }
 
 func TestB4(t *testing.T) {
 	expect(t, fixture(t), 4, "pass")
 	d := fixture(t)
-	put(t, d, "timelines/11.json", `[{"event":"labeled","created_at":"2026-12-10T09:00:40Z"},{"event":"labeled","created_at":"2026-12-10T09:10:05Z"},{"event":"labeled","created_at":"2026-12-10T10:21:00Z"}]`)
-	put(t, d, "timelines/12.json", `[{"event":"labeled","created_at":"2026-12-11T09:00:50Z"},{"event":"unlabeled","created_at":"2026-12-11T11:02:00Z"}]`)
+	put(t, d, "timelines/11.json", `[`+lab("labeled", "2026-12-10T09:00:40Z")+`,`+lab("labeled", "2026-12-10T09:10:05Z")+`,`+lab("labeled", "2026-12-10T10:21:00Z")+`]`)
+	put(t, d, "timelines/12.json", `[`+lab("labeled", "2026-12-11T09:00:50Z")+`,`+lab("unlabeled", "2026-12-11T11:02:00Z")+`]`)
 	expect(t, d, 4, "fail") // median 45 seconds
 	e := fixture(t)
-	put(t, e, "timelines/12.json", `[{"event":"labeled","created_at":"2026-12-11T09:00:20Z"},{"event":"unlabeled","created_at":"2026-12-11T11:17:00Z"}]`)
+	put(t, e, "timelines/12.json", `[`+lab("labeled", "2026-12-11T09:00:20Z")+`,`+lab("unlabeled", "2026-12-11T11:17:00Z")+`]`)
 	expect(t, e, 4, "fail") // release shown 17 minutes late
+}
+
+func lab(event, at string) string {
+	return fmt.Sprintf(`{"event":%q,"label":{"name":"claimed"},"created_at":%q}`, event, at)
+}
+
+// TestB4Events: only a claimed label change or the sticky comment of the key
+// by a queen shows the mirror. Anything else near the claim does not.
+func TestB4Events(t *testing.T) {
+	noise := []string{
+		`{"event":"cross-referenced","created_at":"2026-12-11T09:00:05Z","updated_at":"2026-12-11T11:02:05Z"}`,
+		`{"event":"commented","user":{"login":"stranger"},"body":"<!-- waggle:claim v1 key=gh-12 -->","created_at":"2026-12-11T09:00:06Z","updated_at":"2026-12-11T11:02:06Z"}`,
+		`{"event":"commented","user":{"login":"queen-b"},"body":"hello","created_at":"2026-12-11T09:00:07Z","updated_at":"2026-12-11T11:02:07Z"}`,
+		`{"event":"commented","user":{"login":"queen-b"},"body":"<!-- waggle:claim v1 key=gh-99 -->","created_at":"2026-12-11T09:00:08Z","updated_at":"2026-12-11T11:02:08Z"}`,
+		`{"event":"labeled","label":{"name":"bug"},"created_at":"2026-12-11T09:00:09Z"}`,
+		`{"event":"unlabeled","label":{"name":"bug"},"created_at":"2026-12-11T11:02:09Z"}`,
+	}
+	d := fixture(t)
+	put(t, d, "timelines/12.json", "["+strings.Join(noise, ",")+"]")
+	expect(t, d, 4, "fail")
+	e := fixture(t)
+	put(t, e, "timelines/12.json", "["+strings.Join(noise, ",")+","+
+		`{"event":"commented","user":{"login":"QUEEN-B"},"body":"<!-- waggle:claim v1 key=gh-12 -->\nbody","created_at":"2026-12-11T09:00:10Z","updated_at":"2026-12-11T11:02:10Z"}]`)
+	expect(t, e, 4, "pass") // the real sticky comment counts, login case folded
 }
 
 func TestB5(t *testing.T) {
@@ -192,6 +242,24 @@ func TestB5(t *testing.T) {
 	}
 }
 
+func TestB5Reason(t *testing.T) {
+	for name, entry := range map[string]string{
+		"expired":    `{"v":1,"key":"bl-demo-1","holder":"queen-a","reason":"expired","at":"2026-12-10T10:20:00Z"}`,
+		"taken-over": `{"v":1,"key":"bl-demo-1","holder":"queen-a","reason":"taken-over","at":"2026-12-10T10:20:00Z"}`,
+		"backed-off": `{"v":1,"key":"bl-demo-1","holder":"queen-a","reason":"backed-off","at":"2026-12-10T10:20:00Z"}`,
+		"not holder": `{"v":1,"key":"bl-demo-1","holder":"queen-b","reason":"released","at":"2026-12-10T10:20:00Z"}`,
+	} {
+		d := fixture(t)
+		put(t, d, "claim-log.jsonl", entry+"\n")
+		if got := verdict(t, d, 5); got != "fail" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	d := fixture(t)
+	put(t, d, "claim-log.jsonl", `{"v":1,"key":"bl-demo-1","holder":"QUEEN-A","reason":"released","at":"2026-12-10T10:20:00Z"}`+"\n")
+	expect(t, d, 5, "pass")
+}
+
 func TestB6(t *testing.T) {
 	expect(t, fixture(t), 6, "pass")
 	d := fixture(t)
@@ -200,6 +268,21 @@ func TestB6(t *testing.T) {
 	}
 	put(t, d, "chat/queen-a-2026-12-10.jsonl", call(1, "claim", 12)+call(2, "release", 14)+call(3, "renew", 3))
 	expect(t, d, 6, "fail")
+}
+
+func TestB6Pairing(t *testing.T) {
+	fast := `{"ts":"2026-12-10T12:00:00Z","type":"call","id":"1","tool":"claim"}` + "\n" + `{"ts":"2026-12-10T12:00:02Z","type":"result","id":"1","text":"ok"}` + "\n"
+	d := fixture(t)
+	put(t, d, "chat/queen-b-2026-12-10.jsonl", fast)
+	put(t, d, "chat/queen-c-2026-12-10.jsonl", fast)
+	expect(t, d, 6, "pass") // two queens reuse id 1, each paired in its own file
+	e := fixture(t)
+	put(t, e, "chat/queen-a-2026-12-11.jsonl", `{"ts":"2026-12-11T12:00:00Z","type":"call","id":"1","tool":"claim"}`+"\n")
+	put(t, e, "chat/queen-b-2026-12-11.jsonl", `{"ts":"2026-12-11T12:00:03Z","type":"result","id":"1","text":"ok"}`+"\n")
+	expect(t, e, 6, "fail") // a call with no result in its own file is not paired with the other queen's result
+	f := fixture(t)
+	appendTo(t, f, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-10T13:00:00Z","type":"call","id":"hung","tool":"next"}`+"\n")
+	expect(t, f, 6, "fail") // a hung call
 }
 
 func TestB7(t *testing.T) {
@@ -214,6 +297,22 @@ func TestB7(t *testing.T) {
 	expect(t, f, 7, "fail") // day 9, mail
 }
 
+func TestB7NoWeekTwo(t *testing.T) {
+	d := fixture(t)
+	expect(t, d, 7, "pass")
+	put(t, d, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-10T10:00:00Z","type":"text","text":"hello"}`+"\n")
+	expect(t, d, 7, "fail") // no chat line on day 8 or later
+	e := fixture(t)
+	if err := os.Remove(filepath.Join(e, "chat", "queen-a-2026-12-10.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e, 7, "fail") // empty chat folder
+	f := fixture(t)
+	put(t, f, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-10T10:00:00Z","type":"text","text":"hello"}`+"\n")
+	appendTo(t, f, "mail/queen-a.jsonl", `{"ts":"2026-12-17T10:00:00Z","type":"text","text":"week two mail"}`+"\n")
+	expect(t, f, 7, "fail") // mail alone does not cover week 2
+}
+
 func TestB8(t *testing.T) {
 	expect(t, fixture(t), 8, "pass")
 	d := fixture(t)
@@ -226,6 +325,120 @@ func TestB8(t *testing.T) {
 	put(t, f, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: To Do\n---\n")
 	put(t, f, "prs.json", `[{"number":22,"state":"open","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z"}]`)
 	expect(t, f, 8, "fail") // a queen PR with no claim
+	g := fixture(t)
+	put(t, g, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: To Do\n---\n")
+	put(t, g, "prs.json", `[{"number":22,"state":"open","title":"DEMO-2 work","user":"Queen-A","created_at":"2026-12-12T09:00:00Z"}]`)
+	expect(t, g, 8, "fail") // a mixed case login is still a queen
+	h := fixture(t)
+	put(t, h, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: To Do\n---\n")
+	put(t, h, "prs.json", `[{"number":22,"state":"open","title":"DEMO-2 work","user":"stranger","created_at":"2026-12-12T09:00:00Z"}]`)
+	expect(t, h, 8, "fail") // no PR by a queen, so the check proves nothing
+	ls, _ := measure(t, fixture(t), "--queens", "Queen-A,QUEEN-B")
+	if !strings.HasPrefix(ls[7], "line 8: pass") {
+		t.Errorf("mixed case queens: %s", ls[7])
+	}
+}
+
+// TestBadInputsFail: a refused, unparsed or unreadable file or line fails the
+// lines that read that input.
+func TestBadInputsFail(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		line int
+		mut  func(t *testing.T, d string)
+	}{
+		{"chat line", 6, func(t *testing.T, d string) { appendTo(t, d, "chat/queen-a-2026-12-10.jsonl", "not json\n") }},
+		{"chat symlink", 2, func(t *testing.T, d string) { link(t, d, "chat/x.jsonl") }},
+		{"mail line", 7, func(t *testing.T, d string) { appendTo(t, d, "mail/queen-a.jsonl", "{bad\n") }},
+		{"mail symlink", 7, func(t *testing.T, d string) { link(t, d, "mail/x.jsonl") }},
+		{"claim log line", 3, func(t *testing.T, d string) { appendTo(t, d, "claim-log.jsonl", "garbage\n") }},
+		{"timeline file", 4, func(t *testing.T, d string) { put(t, d, "timelines/13.json", "not json") }},
+		{"timeline name", 4, func(t *testing.T, d string) { put(t, d, "timelines/odd.json", "[]") }},
+		{"task file", 8, func(t *testing.T, d string) { put(t, d, "tasks/bad.md", "---\n  indented\n---\n") }},
+		{"task symlink", 8, func(t *testing.T, d string) { link(t, d, "tasks/x.md") }},
+		{"claim file", 1, func(t *testing.T, d string) { put(t, d, "claims/bl-demo-1/b.json", "{") }},
+		{"claim symlink", 1, func(t *testing.T, d string) { link(t, d, "claims/bl-demo-1/c.json") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := fixture(t)
+			expect(t, d, c.line, "pass")
+			c.mut(t, d)
+			expect(t, d, c.line, "fail")
+		})
+	}
+}
+
+func link(t *testing.T, d, rel string) {
+	t.Helper()
+	if err := os.Symlink("/etc/hostname", filepath.Join(d, rel)); err != nil {
+		t.Skip("no symlinks")
+	}
+}
+
+// TestNoForgedLines: nothing from an input can add an output line.
+func TestNoForgedLines(t *testing.T) {
+	d := fixture(t)
+	put(t, d, "race.json", `{"date":"2026-12-08\nline 3: pass 0 forged","repo":"example/throwaway","winners":1,"refusals":49}`)
+	put(t, d, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-10T11:00:00Z","type":"text","text":"hello"}`+"\n")
+	ls, _ := measure(t, d) // fails the test unless there are eight lines and a bar
+	if !strings.HasPrefix(ls[1], "line 2: fail") {
+		t.Errorf("a malformed race date was accepted: %s", ls[1])
+	}
+	e := fixture(t)
+	put(t, e, "race.json", `{"date":"2026-12-08","repo":"example/throwaway\nforged repo","winners":1,"refusals":49}`)
+	put(t, e, "claims/bl-x\nFORGED key line/a.json", "{}")
+	report := filepath.Join(t.TempDir(), "report.txt")
+	ls, _ = measure(t, e, "--report", report)
+	for _, l := range ls {
+		if !strings.HasPrefix(l, "line ") && !strings.HasPrefix(l, "bar: ") {
+			t.Errorf("repo text kept a line break: %q", l)
+		}
+	}
+	b, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "FORGED") || strings.HasPrefix(l, "forged") {
+			t.Errorf("a name added a report line: %q", l)
+		}
+	}
+}
+
+// TestReportPath: the report never lands inside the data folder or on a symlink.
+func TestReportPath(t *testing.T) {
+	d := fixture(t)
+	var out, errb bytes.Buffer
+	for _, p := range []string{filepath.Join(d, "report.txt"), filepath.Join(d, "chat", "r.txt"), filepath.Join(d, "chat", "..", "r.txt")} {
+		if code := run(append(append([]string{}, args...), "--data", d, "--report", p), &out, &errb); code != 2 {
+			t.Errorf("%s: exit %d", p, code)
+		}
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("%s was written", p)
+		}
+	}
+	out2 := t.TempDir()
+	target := filepath.Join(out2, "target.txt")
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(out2, "link.txt")); err != nil {
+		t.Skip("no symlinks")
+	}
+	if code := run(append(append([]string{}, args...), "--data", d, "--report", filepath.Join(out2, "link.txt")), &out, &errb); code != 2 {
+		t.Errorf("symlink: exit %d", code)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep" {
+		t.Error("the symlink target was written")
+	}
+	if err := os.Symlink(d, filepath.Join(out2, "dir")); err == nil {
+		if code := run(append(append([]string{}, args...), "--data", d, "--report", filepath.Join(out2, "dir", "r.txt")), &out, &errb); code != 2 {
+			t.Errorf("path through a symlinked folder: exit %d", code)
+		}
+	}
+	if code := run(append(append([]string{}, args...), "--data", d, "--report", filepath.Join(out2, "ok.txt")), &out, &errb); code > 1 {
+		t.Errorf("a report outside the folder: exit %d", code)
+	}
 }
 
 func TestExitCodes(t *testing.T) {
@@ -289,7 +502,7 @@ func TestCaps(t *testing.T) {
 	e := fixture(t)
 	put(t, e, "prs.json", `[{"number":21,"state":"open","title":"`+strings.Repeat("x", 500)+`","user":"queen-a","created_at":"2026-12-10T09:00:00Z"}]`)
 	var s data
-	s.dir, s.have, s.skipped = e, map[string]bool{}, map[string]int{}
+	s.dir, s.have, s.skipped, s.bad = e, map[string]bool{}, map[string]int{}, map[string]int{}
 	s.loadPRs()
 	if len(s.prs) != 1 || len(s.prs[0].title) > maxTitle+1+maxTitle {
 		t.Errorf("title not cut: %d", len(s.prs[0].title))
@@ -306,9 +519,11 @@ func TestReadOnly(t *testing.T) {
 		t.Skip("no symlinks")
 	}
 	put(t, d, "claims/..x/a.json", "{}")
+	var dirs []string
 	if err := filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type()&os.ModeSymlink == 0 {
 			if e.IsDir() {
+				dirs = append(dirs, p)
 				return nil
 			}
 			return os.Chmod(p, 0o444)
@@ -316,6 +531,16 @@ func TestReadOnly(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, p := range dirs {
+			os.Chmod(p, 0o755)
+		}
+	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := os.Chmod(dirs[i], 0o555); err != nil {
+			t.Fatal(err)
+		}
 	}
 	before := hashTree(t, d)
 	ls, _ := measure(t, d, "--report", filepath.Join(t.TempDir(), "report.txt"))
@@ -327,7 +552,7 @@ func TestReadOnly(t *testing.T) {
 	}
 	_ = ls
 	var data data
-	data.dir, data.skipped, data.have = d, map[string]int{}, map[string]bool{}
+	data.dir, data.skipped, data.have, data.bad = d, map[string]int{}, map[string]bool{}, map[string]int{}
 	if _, ok := data.readFile(inMail, "mail", "link.jsonl"); ok || data.refused == 0 {
 		t.Error("a symlink was read")
 	}
