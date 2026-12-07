@@ -8273,3 +8273,22 @@
 **Keeper choice:** Option 1, approved by the Head Keeper on 2026-11-30, read at 9:12 AM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e3778), in the words "Yes, approve both (recommended)".
 
 **Rationale:** Per the orchestrator's reading, "so agents can build them" in the question answers Q-T147-3 with option 3 (dispatch now) in place of its Recommended option 1 (wait in backlog for a real truncated read), and the approval covers the Recommended answers to every other question of both briefs (Q-T147-1, Q-T147-2, Q-T148-1 to Q-T148-3); the Head Keeper did not rule on each question separately. #399 merged at 41bd986 and #400 at 8baad00, each after a main-only catch-up that kept its patch-id. Neither lease overlaps another held claim: T-147 holds `internal/forge/issues.go` and its test beside T-128's new `issue_write.go`, and T-148 holds `internal/claims/source/hive.go` and its test.
+
+## D-427: Release v0.1.5 and approve the T-144 backlog move with the recommended answers
+
+- **Date:** 2026-12-07
+- **Kind:** scope
+- **Tickets:** T-144
+- **Supersedes:** none
+
+**Question:** Release Waggle v0.1.5 now, and move Expo's open backlog into claimable task files with one combined change and a short TODO.md freeze?
+
+**Options considered:**
+1. Tag v0.1.5 now, and approve T-144 with A1 (dashboard change in the same Expo PR), B1 (freeze Expo TODO.md while the move PR is open) and the recommended answers C to H
+2. Hold the release, the move, or both
+
+**Hive recommendation:** Tag v0.1.5 now, and approve T-144 with A1, B1 and the recommended answers C to H
+
+**Keeper choice:** Option 1, approved by the Head Keeper on 2026-12-06, read at 7:19 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e6724), in the words "Release Waggle v0.1.5 now? -> Yes, tag it" and "Move Expo's open backlog into claimable task files, with one combined change and a short TODO.md freeze? -> Yes, with your picks"
+
+**Rationale:** The picks map to the T-144 questions as follows. A1 is Q-T144-4 option (b): the dash.ts reader ships in the same Expo PR as the move. B1 is Q-T144-6 option (a): Expo's own file assignment, with TODO.md frozen from assignment to merge. C is Q-T144-1 (a): open rows only. D is Q-T144-2 (a): prefix expo, ids like EXPO-12, the Expo T- id first in the title. E is Q-T144-3 (a): statuses To Do, In Progress, In Review, Blocked, Done plus a ready label. F is Q-T144-5 (a): no GitHub issues made by hand. G is Q-T144-7 (a): the scout.md edit goes in its own signed control PR, batched with T-138's queen.md edit. H is Q-T144-8 (a): the other queen reviews the Expo PR at the exact head. The six scout defaults in T-144 section 13 stand with them. v0.1.5 was tagged at 7af8d89 after main was green there; the release run passed build and both smoke jobs, and the draft was published under the same approval. The hive pin does not move under this decision.
