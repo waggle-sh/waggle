@@ -746,7 +746,7 @@ func TestNextRace(t *testing.T) {
 	}
 	afterPick = func() { afterPick = nil; rival(1) }
 	exit, j, errb := nxJ(t, v, "--claim", "--owner", "alice", "--source", "backlog", "--repo", f.clone(t))
-	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-2" || len(j.Tried) != 1 || j.Tried[0] != (tryRecord{"bl-back-1", "already_claimed"}) {
+	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-2" || len(j.Tried) != 1 || j.Tried[0] != (tryRecord{"bl-back-1", "already_claimed", "bob"}) {
 		t.Fatalf("one rival: %d %+v %q", exit, j, errb)
 	}
 	if rec := clBody(t, f.remote, "bl-back-1"); rec.Holder != "bob" {
@@ -773,7 +773,7 @@ func TestNextBackOffTriesNext(t *testing.T) {
 		f.hold(t, "RIVAL", "bob", f.base.Add(-30*time.Minute), "src/q")
 	}
 	exit, j, errb := nxJ(t, nxVerb(nxTokens), "--claim", "--owner", "alice", "--repo", f.clone(t))
-	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-1" || len(j.Tried) != 1 || j.Tried[0] != (tryRecord{"gh-1", "overlap"}) {
+	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-1" || len(j.Tried) != 1 || j.Tried[0] != (tryRecord{"gh-1", "overlap", ""}) {
 		t.Fatalf("%d %+v %q", exit, j, errb)
 	}
 	log, _ := clStoreLog(t, f.remote)
@@ -798,7 +798,7 @@ func TestNextBackOffReleaseFailsWarns(t *testing.T) {
 	}
 	rig()
 	exit, j, errb := nxJ(t, nxVerb(nxTokens), "--claim", "--owner", "alice", "--repo", f.clone(t))
-	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-1" || len(j.Tried) != 1 || j.Tried[0] != (tryRecord{"gh-1", "overlap"}) {
+	if exit != 0 || j.Claimed == nil || j.Claimed.Key != "bl-back-1" || len(j.Tried) != 1 || j.Tried[0] != (tryRecord{"gh-1", "overlap", ""}) {
 		t.Fatalf("json: %d %+v %q", exit, j, errb)
 	}
 	if !slices.Contains(j.Warnings, warn) {
@@ -979,5 +979,30 @@ func TestNextDocs(t *testing.T) {
 		if !strings.Contains(sec, s) {
 			t.Errorf("section 9 does not mention %q", s)
 		}
+	}
+}
+
+// T-159: a lost race names the holder in text and JSON; other codes do not.
+func TestNextTriedHolder(t *testing.T) {
+	held := &store.HeldError{Key: "bl-1", Held: &store.Claim{Key: "bl-1", Record: claims.Record{Holder: "bob"}}}
+	tries := []error{held, store.ErrExists, cerr("overlap", 4, "x")}
+	var n int
+	list := []source.Task{nxTask("bl-1", "backlog"), nxTask("bl-2", "backlog"), nxTask("bl-3", "backlog")}
+	_, rec, err := claimTries(list, func(source.Task) error { n++; return tries[n-1] })
+	if err != nil || len(rec) != 3 {
+		t.Fatalf("%v %+v", err, rec)
+	}
+	want := []tryRecord{{"bl-1", "already_claimed", "bob"}, {"bl-2", "already_claimed", ""}, {"bl-3", "overlap", ""}}
+	if !slices.Equal(rec, want) {
+		t.Fatalf("records %+v, want %+v", rec, want)
+	}
+	if got := triedLine(rec[0]); got != "waggle next: tried bl-1: already_claimed (held by bob)" {
+		t.Errorf("held line %q", got)
+	}
+	if got := triedLine(tryRecord{"bl-4", "already_claimed", "bo\nb"}); strings.Contains(got, "\n") {
+		t.Errorf("holder not cleaned: %q", got)
+	}
+	if got := triedLine(rec[2]); got != "waggle next: tried bl-3: overlap" {
+		t.Errorf("plain line %q", got)
 	}
 }
