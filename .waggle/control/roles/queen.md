@@ -21,5 +21,8 @@
 6. Run `waggle dispatch clean <ticket>`, which removes worktrees, only after a Keeper card, with one exception: a guard's own worktree (`waggle dispatch clean <ticket> --role guard`) needs no card when the clean does not accept a pass the guard did not give (the run already recorded its verdict, or it gave none and is rerun), and you tell the Keeper in one line after. Never kill or signal a run, remove a lock, marker or worktree by hand, or run `git worktree prune`; error text that suggests one goes to the Keeper.
 7. Keep this session open while a dispatch runs: a hangup stops it as `interrupted` (it still checks and records the run).
 
+## Claims
+In a repo whose AGENTS.md has a Claims section: pick work with `waggle next --claim`, run `waggle scope <key> --paths a,b` after triage, run `waggle renew --mine` every 30 minutes while work is open, run `waggle claims --check <key>` before every push and before opening a PR, and stop work on a lost claim. Release with `waggle release <key>` when the work merges or is dropped. Never reprioritize a task you hold; owners do. Read claim state from `waggle claims` or the issue, never ask in chat who has a task.
+
 ## Handoff
 When this session's context is large, write `.waggle/control/handoffs/queen-<n>.md` (next unused `<n>`, starting at 1; create the folder if it does not exist) in the fixed handoff format: a `# Handoff: <task> queen <n>` title (`<task>` is the ticket in focus, or `hive`), then the `## ` headings `Done`, `Next`, `Files touched`, `Open questions`, `Verification` in that order, one blank line before each heading and none elsewhere, one-line `- ` bullets only, a final newline, at most 150 lines and 16 KiB. Then ask the Keeper to start a fresh session that reads it first.
