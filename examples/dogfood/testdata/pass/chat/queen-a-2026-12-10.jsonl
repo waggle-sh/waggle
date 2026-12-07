@@ -1,0 +1,9 @@
+{"ts":"2026-12-10T08:59:00Z","type":"call","id":"c1","tool":"claim"}
+{"ts":"2026-12-10T08:59:04Z","type":"result","id":"c1","text":"claimed bl-demo-1"}
+{"ts":"2026-12-10T09:30:00Z","type":"call","id":"c2","tool":"renew"}
+{"ts":"2026-12-10T09:30:06Z","type":"result","id":"c2","text":"renewed"}
+{"ts":"2026-12-10T09:40:00Z","type":"call","id":"c3","tool":"claim"}
+{"ts":"2026-12-10T09:40:05Z","type":"result","id":"c3","text":"already_claimed: bl-demo-3 is held by queen-b (lead aws-queen) until 2026-12-10T11:00:00Z"}
+{"ts":"2026-12-10T10:20:00Z","type":"call","id":"c4","tool":"next"}
+{"ts":"2026-12-10T10:20:09Z","type":"result","id":"c4","text":"offered one task"}
+{"ts":"2026-12-10T10:21:00Z","type":"text","text":"Picked the next task from the claims list."}

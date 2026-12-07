@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+var args = []string{"--repo", "example/demo", "--start", "2026-12-08", "--end", "2026-12-22", "--queens", "queen-a,queen-b"}
+
+// fixture copies testdata/pass into a fresh folder.
+func fixture(t *testing.T) string {
+	t.Helper()
+	dst := t.TempDir()
+	err := filepath.WalkDir("testdata/pass", func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel("testdata/pass", p)
+		if e.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+func put(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	p := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appendTo(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, rel, string(b)+content)
+}
+
+// measure runs the script and returns its eight lines and the exit code.
+func measure(t *testing.T, dir string, extra ...string) ([]string, int) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := run(append(append([]string{}, args...), append([]string{"--data", dir}, extra...)...), &out, &errb)
+	ls := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if code == 2 {
+		return nil, code
+	}
+	if len(ls) != 9 || !strings.HasPrefix(ls[8], "bar: ") {
+		t.Fatalf("want eight lines and a bar line, got %q", out.String())
+	}
+	return ls[:8], code
+}
+
+// verdict returns "pass" or "fail" for line n.
+func verdict(t *testing.T, dir string, n int) string {
+	t.Helper()
+	ls, _ := measure(t, dir)
+	want := fmt.Sprintf("line %d: ", n)
+	if !strings.HasPrefix(ls[n-1], want) {
+		t.Fatalf("line %d is %q", n, ls[n-1])
+	}
+	return strings.Fields(ls[n-1])[2]
+}
+
+func expect(t *testing.T, dir string, n int, want string) {
+	t.Helper()
+	if got := verdict(t, dir, n); got != want {
+		ls, _ := measure(t, dir)
+		t.Fatalf("line %d: want %s, got %s (%s)", n, want, got, ls[n-1])
+	}
+}
+
+func rec(key, task, holder, claimed, renewed, expires string) string {
+	return fmt.Sprintf(`{"v":1,"key":%q,"source":"backlog","task":%q,"title":"t","holder":%q,"lead":"l","workers":[],"paths":[],"claimed_at":%q,"renewed_at":%q,"expires_at":%q}`,
+		key, task, holder, claimed, renewed, expires)
+}
+
+func TestPassingFixture(t *testing.T) {
+	ls, code := measure(t, fixture(t))
+	if code != 0 {
+		t.Fatalf("exit %d: %v", code, ls)
+	}
+	for i, l := range ls {
+		if !strings.HasPrefix(l, fmt.Sprintf("line %d: pass ", i+1)) {
+			t.Errorf("%s", l)
+		}
+	}
+}
+
+func TestB1(t *testing.T) {
+	expect(t, fixture(t), 1, "pass")
+	for _, c := range []struct {
+		name, a0, a1, b0, b1, want string
+	}{
+		{"day 5 overlap", "2026-12-13T09:00:00Z", "2026-12-13T11:00:00Z", "2026-12-13T09:30:00Z", "2026-12-13T11:30:00Z", "fail"},
+		{"day 2 overlap", "2026-12-10T09:00:00Z", "2026-12-10T11:00:00Z", "2026-12-10T09:30:00Z", "2026-12-10T11:30:00Z", "pass"},
+		{"20 minute overlap", "2026-12-13T09:00:00Z", "2026-12-13T09:50:00Z", "2026-12-13T09:30:00Z", "2026-12-13T11:30:00Z", "pass"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := fixture(t)
+			put(t, d, "claims/bl-demo-9/a.json", rec("bl-demo-9", "DEMO-9", "queen-a", c.a0, c.a0, c.a1))
+			put(t, d, "claims/bl-demo-9/b.json", rec("bl-demo-9", "DEMO-9", "queen-b", c.b0, c.b0, c.b1))
+			expect(t, d, 1, c.want)
+		})
+	}
+	d := fixture(t)
+	put(t, d, "prs.json", `[{"number":1,"state":"open","title":"DEMO-1 one","user":"queen-a","created_at":"2026-12-13T09:00:00Z"},{"number":2,"state":"open","title":"DEMO-1 two","user":"queen-b","created_at":"2026-12-13T09:10:00Z"}]`)
+	expect(t, d, 1, "fail")
+}
+
+func TestB2(t *testing.T) {
+	d := fixture(t)
+	refusal := func(n int, text string) string {
+		return fmt.Sprintf(`{"ts":"2026-12-10T11:00:0%dZ","type":"result","id":"r%d","text":%q}`+"\n", n, n, text)
+	}
+	appendTo(t, d, "chat/queen-a-2026-12-10.jsonl", refusal(1, "already_claimed: bl-x is held by queen-b")+refusal(2, "already_claimed: bl-y is held by queen-b"))
+	expect(t, d, 2, "pass")
+	appendTo(t, d, "chat/queen-a-2026-12-10.jsonl", refusal(3, "already_claimed: bl-z"))
+	expect(t, d, 2, "fail")
+	e := fixture(t)
+	put(t, e, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-10T11:00:00Z","type":"text","text":"hello"}`+"\n")
+	expect(t, e, 2, "pass") // race.json is the staged race
+	if err := os.Remove(filepath.Join(e, "race.json")); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e, 2, "fail")
+}
+
+func TestB3(t *testing.T) {
+	d := fixture(t)
+	exp := func(k string) string {
+		return fmt.Sprintf(`{"v":1,"key":%q,"holder":"queen-a","reason":"expired","at":"2026-12-12T10:00:00Z"}`+"\n", k)
+	}
+	appendTo(t, d, "claim-log.jsonl", exp("bl-demo-2")+exp("bl-demo-3")+exp("bl-demo-4"))
+	expect(t, d, 3, "pass")
+	appendTo(t, d, "claim-log.jsonl", exp("bl-demo-5"))
+	expect(t, d, 3, "fail")
+	e := fixture(t)
+	appendTo(t, e, "claim-log.jsonl", exp("bl-demo-1")+exp("bl-demo-1")+exp("bl-demo-1")+exp("bl-demo-1"))
+	expect(t, e, 3, "pass") // DEMO-1 is done and merged
+}
+
+func TestB4(t *testing.T) {
+	expect(t, fixture(t), 4, "pass")
+	d := fixture(t)
+	put(t, d, "timelines/11.json", `[{"event":"labeled","created_at":"2026-12-10T09:00:40Z"},{"event":"labeled","created_at":"2026-12-10T09:10:05Z"},{"event":"labeled","created_at":"2026-12-10T10:21:00Z"}]`)
+	put(t, d, "timelines/12.json", `[{"event":"labeled","created_at":"2026-12-11T09:00:50Z"},{"event":"unlabeled","created_at":"2026-12-11T11:02:00Z"}]`)
+	expect(t, d, 4, "fail") // median 45 seconds
+	e := fixture(t)
+	put(t, e, "timelines/12.json", `[{"event":"labeled","created_at":"2026-12-11T09:00:20Z"},{"event":"unlabeled","created_at":"2026-12-11T11:17:00Z"}]`)
+	expect(t, e, 4, "fail") // release shown 17 minutes late
+}
+
+func TestB5(t *testing.T) {
+	expect(t, fixture(t), 5, "pass") // merge 10:00, log 10:20
+	for name, at := range map[string]string{"late": "10:26:00", "missing": ""} {
+		d := fixture(t)
+		log := ""
+		if at != "" {
+			log = `{"v":1,"key":"bl-demo-1","holder":"queen-a","reason":"merged","at":"2026-12-10T` + at + `Z"}` + "\n"
+		}
+		put(t, d, "claim-log.jsonl", log)
+		if got := verdict(t, d, 5); got != "fail" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func TestB6(t *testing.T) {
+	expect(t, fixture(t), 6, "pass")
+	d := fixture(t)
+	call := func(i int, tool string, secs int) string {
+		return fmt.Sprintf(`{"ts":"2026-12-10T12:0%d:00Z","type":"call","id":"s%d","tool":%q}`+"\n"+`{"ts":"2026-12-10T12:0%d:%02dZ","type":"result","id":"s%d","text":"ok"}`+"\n", i, i, tool, i, secs, i)
+	}
+	put(t, d, "chat/queen-a-2026-12-10.jsonl", call(1, "claim", 12)+call(2, "release", 14)+call(3, "renew", 3))
+	expect(t, d, 6, "fail")
+}
+
+func TestB7(t *testing.T) {
+	d := fixture(t)
+	appendTo(t, d, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-11T10:00:00Z","type":"text","text":"Who has bl-demo-2?"}`+"\n")
+	expect(t, d, 7, "pass") // day 3
+	e := fixture(t)
+	appendTo(t, e, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-17T10:00:00Z","type":"text","text":"is anyone working on this?"}`+"\n")
+	expect(t, e, 7, "fail") // day 9, chat
+	f := fixture(t)
+	appendTo(t, f, "mail/queen-a.jsonl", `{"ts":"2026-12-17T10:00:00Z","type":"text","text":"Anyone on the sync task?"}`+"\n")
+	expect(t, f, 7, "fail") // day 9, mail
+}
+
+func TestB8(t *testing.T) {
+	expect(t, fixture(t), 8, "pass")
+	d := fixture(t)
+	put(t, d, "claims/ticket-5/a.json", `{"v":1}`)
+	expect(t, d, 8, "fail") // a hive key
+	e := fixture(t)
+	put(t, e, "claims/bl-demo-7/a.json", rec("bl-demo-7", "DEMO-7", "queen-a", "2026-12-10T09:00:00Z", "2026-12-10T09:00:00Z", "2026-12-10T11:00:00Z"))
+	expect(t, e, 8, "fail") // id absent from tasks/
+	f := fixture(t)
+	put(t, f, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: To Do\n---\n")
+	put(t, f, "prs.json", `[{"number":22,"state":"open","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z"}]`)
+	expect(t, f, 8, "fail") // a queen PR with no claim
+}
+
+func TestExitCodes(t *testing.T) {
+	d := fixture(t)
+	if _, code := measure(t, d); code != 0 {
+		t.Errorf("all pass: exit %d", code)
+	}
+	appendTo(t, d, "claim-log.jsonl", strings.Repeat(`{"v":1,"key":"bl-demo-2","holder":"queen-a","reason":"expired","at":"2026-12-12T10:00:00Z"}`+"\n", 4))
+	if _, code := measure(t, d); code != 1 {
+		t.Errorf("one fail: exit %d", code)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"--bogus"}, &out, &errb); code != 2 {
+		t.Errorf("bad flag: exit %d", code)
+	}
+	if code := run(append(append([]string{}, args...), "--data", filepath.Join(d, "nope")), &out, &errb); code != 2 {
+		t.Errorf("unreadable folder: exit %d", code)
+	}
+	if code := run([]string{"--repo", "x/y"}, &out, &errb); code != 2 {
+		t.Errorf("missing flags: exit %d", code)
+	}
+}
+
+func TestMissingInputsFail(t *testing.T) {
+	d := fixture(t)
+	if err := os.Remove(filepath.Join(d, "prs.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 5, 8} {
+		expect(t, d, n, "fail")
+	}
+	e := fixture(t)
+	if err := os.RemoveAll(filepath.Join(e, "chat")); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{2, 6, 7} {
+		expect(t, e, n, "fail")
+	}
+	f := fixture(t)
+	for _, in := range []string{"claim-log.jsonl", "timelines", "tasks", "issues.json"} {
+		if err := os.RemoveAll(filepath.Join(f, in)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []int{3, 4, 5, 8} {
+		expect(t, f, n, "fail")
+	}
+}
+
+func TestCaps(t *testing.T) {
+	d := fixture(t)
+	big := strings.Repeat(`{"ts":"2026-12-10T10:00:00Z","type":"text","text":"padding"}`+"\n", 1100)
+	put(t, d, "chat/big.jsonl", big)
+	if len(big) <= maxFile {
+		t.Fatal("fixture is not over the cap")
+	}
+	ls, _ := measure(t, d)
+	if !strings.Contains(ls[1], "skipped") || !strings.HasPrefix(ls[1], "line 2: fail") {
+		t.Errorf("skipped file did not fail line 2: %s", ls[1])
+	}
+	e := fixture(t)
+	put(t, e, "prs.json", `[{"number":21,"state":"open","title":"`+strings.Repeat("x", 500)+`","user":"queen-a","created_at":"2026-12-10T09:00:00Z"}]`)
+	var s data
+	s.dir, s.have, s.skipped = e, map[string]bool{}, map[string]int{}
+	s.loadPRs()
+	if len(s.prs) != 1 || len(s.prs[0].title) > maxTitle+1+maxTitle {
+		t.Errorf("title not cut: %d", len(s.prs[0].title))
+	}
+}
+
+// TestReadOnly proves the script changes nothing: the tree hashes the same
+// before and after, no forbidden import, bad names refused, shell text only counted.
+func TestReadOnly(t *testing.T) {
+	d := fixture(t)
+	marker := filepath.Join(t.TempDir(), "marker")
+	appendTo(t, d, "chat/queen-a-2026-12-10.jsonl", `{"ts":"2026-12-10T10:30:00Z","type":"text","text":"touch `+marker+` && echo done"}`+"\n")
+	if err := os.Symlink("/etc/hostname", filepath.Join(d, "mail", "link.jsonl")); err != nil {
+		t.Skip("no symlinks")
+	}
+	put(t, d, "claims/..x/a.json", "{}")
+	if err := filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type()&os.ModeSymlink == 0 {
+			if e.IsDir() {
+				return nil
+			}
+			return os.Chmod(p, 0o444)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := hashTree(t, d)
+	ls, _ := measure(t, d, "--report", filepath.Join(t.TempDir(), "report.txt"))
+	if before != hashTree(t, d) {
+		t.Error("the folder changed")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a chat line was run")
+	}
+	_ = ls
+	var data data
+	data.dir, data.skipped, data.have = d, map[string]int{}, map[string]bool{}
+	if _, ok := data.readFile(inMail, "mail", "link.jsonl"); ok || data.refused == 0 {
+		t.Error("a symlink was read")
+	}
+	if _, ok := data.readFile(inClaims, "claims", "../x"); ok {
+		t.Error("a ../x name was read")
+	}
+	for _, n := range []string{"../x", "..", "a/b", ""} {
+		if plainName(n) {
+			t.Errorf("%q passed as a plain name", n)
+		}
+	}
+	for _, f := range []string{"measure.go"} {
+		src, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, im := range src.Imports {
+			switch strings.Trim(im.Path.Value, `"`) {
+			case "net", "os/exec", "net/http":
+				t.Errorf("%s imports %s", f, im.Path.Value)
+			}
+		}
+	}
+}
+
+func hashTree(t *testing.T, dir string) string {
+	t.Helper()
+	var parts []string
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		fi, _ := os.Lstat(p)
+		if fi.Mode().IsRegular() {
+			b, _ := os.ReadFile(p)
+			parts = append(parts, fmt.Sprintf("%s %v %x", rel, fi.Mode(), sha256.Sum256(b)))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s %v", rel, fi.Mode()))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "\n")
+}
+
+func TestNoDashes(t *testing.T) {
+	for _, f := range []string{"measure.go", "measure_test.go", "README.md"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(string(b), string(rune(0x2013))+string(rune(0x2014))) {
+			t.Errorf("%s has an em or en dash", f)
+		}
+	}
+}
