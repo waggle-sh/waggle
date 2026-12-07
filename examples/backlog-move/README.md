@@ -28,6 +28,7 @@ comes from the front matter `id`). In `backlog/config.yml` set:
 
 Create has no `--id`: Backlog.md allocates the number. The old id goes first in
 the title (`T-12 Fix the sync`), so it stays greppable.
+
 ## Field mapping
 
 | Old row | Backlog.md | Note |
@@ -53,30 +54,30 @@ a `## Status note` line. All body sections go in `--desc=...` (multi-line, as in
 ## Build the commands
 
 Use a throwaway script outside the repo. Call the CLI with an argument array
-(`subprocess.run([...])`, `execFile`), never a shell string built from row text:
-rows hold backticks, `$(`, quotes and `---`. Row text is data.
+(`subprocess.run([...])`, `execFile`), never a shell string built from row text
+(backticks, `$(`, quotes, `---`). Row text is data.
 
 1. Pass one: `backlog task create` per open row, in file order, no `--dep`; record
    the old id to `EXPO-n` map from each create.
-2. Pass two: per row with `depends:`, `backlog task edit EXPO-n --dep EXPO-m,EXPO-k`
-   from the map (a target may come later in the file).
-3. After each call, `backlog task view EXPO-n --plain` and compare id, title,
-   status, priority, labels, dependencies and ordinal with what was sent. A
-   mismatch stops the run: delete that file, fix the call, rerun.
+2. Pass two: per row with `depends:`, `backlog task edit EXPO-n --dep EXPO-m --dep
+   EXPO-k` (repeated flags) from the map; a target may come later in the file.
+3. After each call, `backlog task view EXPO-n --plain`: compare id, title, status,
+   priority, labels, ordinal (and `dependencies`, after pass two) with what was
+   sent. A mismatch stops the run: delete that file, fix the call, rerun.
 
 ## Check
 
 Run these on the base and the branch, paste the output in the PR, stop on any
 failure. Run and paste them before anyone ticks an unchecked done row:
 
-1. Count. Before: `git show <base>:TODO.md | grep -c '^- \[ \]'`. After: open
-   boxes left in the old file (unchecked done rows) plus the files in
-   `backlog/tasks/` equal that count.
-2. Ids. The sorted old ids of the moved rows equal the sorted title prefixes, none
-   twice: `sed -n 's/^title: .\(T-[0-9]*[a-z]*\).*/\1/p' backlog/tasks/*.md | sort`
+1. Count. `git show <base>:TODO.md | grep -c '^- \[ \]'` equals open boxes left in
+   the old file plus files in `backlog/tasks/` (a fresh `backlog init` directory).
+2. Ids. The sorted old ids of the moved rows equal the output of
+   `sed -nE "s/^title: ['\"]?(T-[0-9]+[a-z]*) .*/\1/p" backlog/tasks/*.md | sort`
+   (quoted or not); ending `| sort | uniq -d` instead prints nothing (none twice).
 3. Verbatim. Each moved row, read with `IFS= read -r row` from the base copy,
-   has exactly one match: `grep -Fxh -- "$row" backlog/tasks/*.md | wc -l` is 1
-   (zero or two fails).
+   has exactly one match: `grep -Fxh -- "$row" backlog/tasks/*.md | wc -l` is 1.
+   Zero or two is a stop, never a reason to edit the row.
 4. Order. `grep -H '^ordinal:' backlog/tasks/*.md`, listed in the old file's
    order, is strictly increasing across the whole file, not per heading.
 5. Readers. Any tool that reads the list shows the same rows on base and branch.
@@ -86,9 +87,8 @@ base. A row that changed meanwhile is replayed, not guessed.
 
 ## Roll back
 
-One PR. Revert it: `git revert -m 1 <merge>` for a merge commit (a squash merge
-needs no `-m`). Every row returns byte for byte and `git diff <base> -- TODO.md`
-is empty, because the freeze ends at merge.
+One PR; revert it with `git revert -m 1 <merge>` (a squash merge needs no `-m`).
+Rows return byte for byte; `git diff <base> -- TODO.md` is empty (freeze ended).
 
 ## What stays in the old file, and what is not defended
 
