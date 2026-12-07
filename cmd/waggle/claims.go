@@ -293,6 +293,19 @@ func heldMessage(c store.Claim) string {
 	return fmt.Sprintf("%s is held by %s (lead %s) until %s", c.Key, r.Holder, r.Lead, rfc3339(r.ExpiresAt))
 }
 
+// heldClaimError is an already_claimed failure that keeps the live claim, so a
+// caller can name the holder (next's tried list, T-159). Its text is
+// heldMessage; it unwraps to the store's HeldError.
+type heldClaimError struct{ c store.Claim }
+
+func (e heldClaimError) Error() string { return heldMessage(e.c) }
+func (e heldClaimError) Unwrap() error { return &store.HeldError{Key: e.c.Key, Held: &e.c} }
+
+// alreadyClaimed is the already_claimed failure for a live claim held by another.
+func alreadyClaimed(c store.Claim) *claimError {
+	return &claimError{"already_claimed", 4, heldClaimError{c}}
+}
+
 // asClaimError gives every failure a code and an exit (section 4.3 of T-130).
 // A message holds the key, rules and counts; a holder appears only where the
 // code says so.
@@ -316,7 +329,7 @@ func asClaimError(err error) *claimError {
 		if he.Held == nil {
 			return cerr("bad_ref", 4, "%s", he.Error())
 		}
-		return cerr("already_claimed", 4, "%s", heldMessage(*he.Held))
+		return alreadyClaimed(*he.Held)
 	case errors.Is(err, store.ErrExists):
 		return &claimError{"already_claimed", 4, err}
 	case errors.Is(err, store.ErrLost):
@@ -545,7 +558,7 @@ func claimOnce(ctx context.Context, env *claimEnv, task claims.Task, in claimInp
 		case c.Record.CanTakeOver(now):
 			lapsed = &c
 		case !sameHolder(c.Record.Holder, env.Holder):
-			return claimResult{}, cerr("already_claimed", 4, "%s", heldMessage(c))
+			return claimResult{}, alreadyClaimed(c)
 		default:
 			res := claimResult{Claim: c, Outcome: "already_held"}
 			env.record(c, &res.Warnings)
