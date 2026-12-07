@@ -176,6 +176,7 @@ func TestB3Timing(t *testing.T) {
 		d := fixture(t)
 		put(t, d, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: Done\n---\n")
 		put(t, d, "prs.json", `[{"number":22,"state":"closed","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z","closed_at":"2026-12-13T09:00:00Z","merged_at":"2026-12-13T09:00:00Z"}]`)
+		put(t, d, "claims/bl-demo-2/a.json", rec("bl-demo-2", "DEMO-2", "queen-a", "2026-12-11T09:00:00Z", "2026-12-11T09:00:00Z", "2026-12-11T11:00:00Z"))
 		return d
 	}
 	d := setup()
@@ -195,7 +196,7 @@ func TestB3Timing(t *testing.T) {
 func TestB4(t *testing.T) {
 	expect(t, fixture(t), 4, "pass")
 	d := fixture(t)
-	put(t, d, "timelines/11.json", `[`+lab("labeled", "2026-12-10T09:00:40Z")+`,`+lab("labeled", "2026-12-10T09:10:05Z")+`,`+lab("labeled", "2026-12-10T10:21:00Z")+`]`)
+	put(t, d, "timelines/11.json", `[`+lab("labeled", "2026-12-10T09:00:40Z")+`,`+lab("unlabeled", "2026-12-10T10:21:00Z")+`]`)
 	put(t, d, "timelines/12.json", `[`+lab("labeled", "2026-12-11T09:00:50Z")+`,`+lab("unlabeled", "2026-12-11T11:02:00Z")+`]`)
 	expect(t, d, 4, "fail") // median 45 seconds
 	e := fixture(t)
@@ -207,14 +208,12 @@ func lab(event, at string) string {
 	return fmt.Sprintf(`{"event":%q,"label":{"name":"claimed"},"created_at":%q}`, event, at)
 }
 
-// TestB4Events: only a claimed label change or the sticky comment of the key
-// by a queen shows the mirror. Anything else near the claim does not.
+// TestB4Events: only a claimed label change shows the mirror on the timeline.
+// Anything else near the claim does not.
 func TestB4Events(t *testing.T) {
 	noise := []string{
 		`{"event":"cross-referenced","created_at":"2026-12-11T09:00:05Z","updated_at":"2026-12-11T11:02:05Z"}`,
-		`{"event":"commented","user":{"login":"stranger"},"body":"<!-- waggle:claim v1 key=gh-12 -->","created_at":"2026-12-11T09:00:06Z","updated_at":"2026-12-11T11:02:06Z"}`,
-		`{"event":"commented","user":{"login":"queen-b"},"body":"hello","created_at":"2026-12-11T09:00:07Z","updated_at":"2026-12-11T11:02:07Z"}`,
-		`{"event":"commented","user":{"login":"queen-b"},"body":"<!-- waggle:claim v1 key=gh-99 -->","created_at":"2026-12-11T09:00:08Z","updated_at":"2026-12-11T11:02:08Z"}`,
+		`{"event":"commented","user":{"login":"queen-b"},"body":"<!-- waggle:claim v1 key=gh-12 -->","created_at":"2026-12-11T09:00:06Z","updated_at":"2026-12-11T11:02:06Z"}`,
 		`{"event":"labeled","label":{"name":"bug"},"created_at":"2026-12-11T09:00:09Z"}`,
 		`{"event":"unlabeled","label":{"name":"bug"},"created_at":"2026-12-11T11:02:09Z"}`,
 	}
@@ -222,9 +221,8 @@ func TestB4Events(t *testing.T) {
 	put(t, d, "timelines/12.json", "["+strings.Join(noise, ",")+"]")
 	expect(t, d, 4, "fail")
 	e := fixture(t)
-	put(t, e, "timelines/12.json", "["+strings.Join(noise, ",")+","+
-		`{"event":"commented","user":{"login":"QUEEN-B"},"body":"<!-- waggle:claim v1 key=gh-12 -->\nbody","created_at":"2026-12-11T09:00:10Z","updated_at":"2026-12-11T11:02:10Z"}]`)
-	expect(t, e, 4, "pass") // the real sticky comment counts, login case folded
+	put(t, e, "timelines/12.json", "["+strings.Join(noise, ",")+","+lab("labeled", "2026-12-11T09:00:20Z")+","+lab("unlabeled", "2026-12-11T11:02:00Z")+"]")
+	expect(t, e, 4, "pass")
 }
 
 func TestB5(t *testing.T) {
@@ -502,7 +500,7 @@ func TestCaps(t *testing.T) {
 	e := fixture(t)
 	put(t, e, "prs.json", `[{"number":21,"state":"open","title":"`+strings.Repeat("x", 500)+`","user":"queen-a","created_at":"2026-12-10T09:00:00Z"}]`)
 	var s data
-	s.dir, s.have, s.skipped, s.bad = e, map[string]bool{}, map[string]int{}, map[string]int{}
+	s.dir, s.have, s.skipped, s.bad, s.cut = e, map[string]bool{}, map[string]int{}, map[string]int{}, map[string]int{}
 	s.loadPRs()
 	if len(s.prs) != 1 || len(s.prs[0].title) > maxTitle+1+maxTitle {
 		t.Errorf("title not cut: %d", len(s.prs[0].title))

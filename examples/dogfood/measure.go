@@ -14,16 +14,21 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/waggle-sh/waggle/internal/claims"
+	"github.com/waggle-sh/waggle/internal/claims/mirror"
 	"github.com/waggle-sh/waggle/internal/claims/source"
 )
 
 const (
 	maxFile    = 64 << 10 // a file over this is skipped and counted
+	maxBig     = 32 << 20 // the same, for issues.json and prs.json, which hold one row per issue or pull request
+	maxText    = 16 << 10 // a pull request body, and its commit messages together, are read to this many bytes
+	maxMarker  = 200      // the first line of an issue body or comment is read to this many bytes
 	maxTitle   = 120      // a title is cut at this many bytes
 	day        = 24 * time.Hour
 	holdMin    = claims.RenewEvery // overlaps up to one renewal interval are not counted
@@ -37,49 +42,42 @@ const (
 const (
 	inClaims, inLog, inIssues, inTimelines = "claims", "claim-log", "issues", "timelines"
 	inPRs, inChat, inMail, inTasks         = "prs", "chat", "mail", "tasks"
-	inRace                                 = "race"
+	inRace, inEdits                        = "race", "edits"
 )
 
-// The mirror writes the label "claimed" and a sticky comment whose first line
-// is "<!-- waggle:claim v1 key=KEY -->" (internal/claims/mirror, ClaimedLabel
-// and Marker), as the writer's own login.
-const (
-	mirrorLabel = "claimed"
-	stickyHead  = "<!-- waggle:claim v1 key="
-	stickyTail  = " -->"
-)
+// The mirror writes the label "claimed", a sticky comment whose first line is
+// mirror.Marker(KEY), and for a Backlog.md task a window issue whose body starts
+// with mirror.WindowMarker(KEY), all as the writer's own login.
+const mirrorLabel = "claimed"
 
 // who has this? phrases for line 7: a fixed literal list, never read from data.
-var whoPhrases = []string{"who has", "who is on", "anyone on", "is anyone working on", "who's working on"}
+var whoPhrases = []string{"who has", "who is on", "anyone on", "is anyone working on", "who's working on", "who\u2019s working on"}
 
 var (
 	heldBy    = regexp.MustCompile(`held by [A-Za-z0-9][A-Za-z0-9-]*`)
+	trailer   = regexp.MustCompile(`(?im)^[ \t]*waggle-task:[ \t]*((?:bl|gh)-[a-z0-9._-]{1,80})[ \t]*\r?$`)
+	closesRef = regexp.MustCompile(`(?im)^[ \t]*closes[ \t]+#([0-9]{1,9})\b`)
 	toolNames = map[string]bool{"claim": true, "release": true, "next": true, "renew": true}
 )
 
 type hold struct {
-	key, holder          string
-	claimed, scoped, end time.Time
-	issue                int
-	closed               bool // the log closed it, so end is the log time
+	key, holder  string
+	claimed, end time.Time
+	scopes       []time.Time // each distinct scoped_at of the hold
+	issue        int         // the issue that mirrors the claim, 0 when none can be resolved
+	closed       bool        // the log closed it, so end is the log time
 }
 
 type pull struct {
 	num                    int
 	state, title, user     string
 	created, closed, merge time.Time
+	text                   string // body and commit messages: read for trailers only
 }
 
 type msg struct {
 	ts                      time.Time
 	file, typ, id, tool, tx string
-}
-
-// tev is one timeline event that shows the mirror: a claimed label change (key
-// empty) or a sticky comment of one claim key.
-type tev struct {
-	at  time.Time
-	key string
 }
 
 type raceResult struct {
@@ -103,8 +101,11 @@ type data struct {
 	hiveKeys   []string
 	badRecs    []string
 	log        []claims.LogEntry
-	issues     map[int]time.Time // number to closed_at, zero while open or unknown
-	timelines  map[int][]tev
+	issues     map[int]time.Time              // number to closed_at, zero while open or unknown
+	window     map[string]int                 // claim key to its window issue; -1 when two issues claim to be it
+	timelines  map[int][]time.Time            // claimed label changes per issue
+	edits      map[int]map[string][]time.Time // sticky comment edit times per issue and claim key
+	cut        map[string]int                 // rows read short of what they hold, per input
 	prs        []pull
 	chat, mail []msg
 	tasks      map[string]bool // lower-case id to done
@@ -132,6 +133,11 @@ func plainName(n string) bool {
 // A missing file is silent; a symlink or odd kind is refused; a big file is
 // skipped and counted.
 func (d *data) readFile(input string, parts ...string) ([]byte, bool) {
+	return d.readMax(input, maxFile, parts...)
+}
+
+// readMax is readFile with the size cap of the input.
+func (d *data) readMax(input string, limit int64, parts ...string) ([]byte, bool) {
 	p := d.dir
 	for _, s := range parts {
 		if !plainName(s) {
@@ -150,7 +156,7 @@ func (d *data) readFile(input string, parts ...string) ([]byte, bool) {
 	case !fi.Mode().IsRegular():
 		d.refuse(input)
 		return nil, false
-	case fi.Size() > maxFile:
+	case fi.Size() > limit:
 		d.skipped[input]++
 		return nil, false
 	}
@@ -237,6 +243,7 @@ func (d *data) load() {
 		}
 	}
 	d.loadIssues()
+	d.loadEdits()
 	d.loadPRs()
 	d.chat, d.chatLines = d.loadMsgs(inChat)
 	d.mail, d.mailLines = d.loadMsgs(inMail)
@@ -275,11 +282,13 @@ func (d *data) loadClaims() {
 }
 
 func (d *data) loadIssues() {
-	if b, ok := d.readFile(inIssues, "issues.json"); ok {
+	if b, ok := d.readMax(inIssues, maxBig, "issues.json"); ok {
 		var rows []struct {
 			Number int    `json:"number"`
 			State  string `json:"state"`
 			Closed string `json:"closed_at"`
+			User   string `json:"user"`
+			Body   string `json:"body"` // the first line only, as exported
 		}
 		if decode(b, &rows) {
 			d.have[inIssues] = true
@@ -288,6 +297,7 @@ func (d *data) loadIssues() {
 				if r.State == "closed" {
 					d.issues[r.Number] = ptime(r.Closed)
 				}
+				d.mapWindow(r.Number, r.User, firstLine(r.Body))
 			}
 		} else {
 			d.unparse(inIssues)
@@ -296,8 +306,8 @@ func (d *data) loadIssues() {
 	names, ok := d.names(inTimelines, false, inTimelines)
 	d.have[inTimelines] = ok
 	for _, n := range names {
-		var num int
-		if _, err := fmt.Sscanf(n, "%d.json", &num); err != nil || fmt.Sprintf("%d.json", num) != n {
+		num, ok := issueNumber(n)
+		if !ok {
 			d.refuse(inTimelines)
 			continue
 		}
@@ -308,54 +318,136 @@ func (d *data) loadIssues() {
 		var evs []struct {
 			Event   string `json:"event"`
 			Created string `json:"created_at"`
-			Updated string `json:"updated_at"`
-			Body    string `json:"body"`
 			Label   struct {
 				Name string `json:"name"`
 			} `json:"label"`
-			User struct {
-				Login string `json:"login"`
-			} `json:"user"`
 		}
 		if !decode(b, &evs) {
 			d.unparse(inTimelines)
 			continue
 		}
-		d.timelines[num] = []tev{}
+		d.timelines[num] = []time.Time{}
 		for _, e := range evs {
-			switch {
-			case (e.Event == "labeled" || e.Event == "unlabeled") && e.Label.Name == mirrorLabel:
+			if (e.Event == "labeled" || e.Event == "unlabeled") && e.Label.Name == mirrorLabel {
 				if t := ptime(e.Created); !t.IsZero() {
-					d.timelines[num] = append(d.timelines[num], tev{at: t})
-				}
-			case e.Event == "commented" && d.queens[strings.ToLower(e.User.Login)]:
-				first, _, _ := strings.Cut(e.Body, "\n")
-				first = strings.TrimSuffix(first, "\r")
-				if !strings.HasPrefix(first, stickyHead) || !strings.HasSuffix(first, stickyTail) {
-					continue
-				}
-				key := strings.TrimSuffix(strings.TrimPrefix(first, stickyHead), stickyTail)
-				for _, s := range []string{e.Created, e.Updated} {
-					if t := ptime(s); !t.IsZero() {
-						d.timelines[num] = append(d.timelines[num], tev{t, key})
-					}
+					d.timelines[num] = append(d.timelines[num], t)
 				}
 			}
 		}
 	}
 }
 
+func issueNumber(name string) (int, bool) {
+	var num int
+	if _, err := fmt.Sscanf(name, "%d.json", &num); err != nil || fmt.Sprintf("%d.json", num) != name {
+		return 0, false
+	}
+	return num, true
+}
+
+// firstLine is the first line of s, cut at maxMarker bytes.
+func firstLine(s string) string {
+	l, _, _ := strings.Cut(s, "\n")
+	l = strings.TrimSuffix(l, "\r")
+	if len(l) > maxMarker {
+		l = l[:maxMarker]
+	}
+	return l
+}
+
+// mapWindow records an issue as the window issue of a key when a queen login
+// wrote it and its first body line is that key's window marker, exactly as the
+// mirror writes it. A second issue of the same key makes the key unresolvable.
+func (d *data) mapWindow(num int, user, line string) {
+	const head, tail = "<!-- waggle:task key=", " -->"
+	if !d.queens[strings.ToLower(user)] || !strings.HasPrefix(line, head) || !strings.HasSuffix(line, tail) {
+		return
+	}
+	key := strings.TrimSuffix(strings.TrimPrefix(line, head), tail)
+	if line != mirror.WindowMarker(key) {
+		return
+	}
+	if _, dup := d.window[key]; dup {
+		d.window[key] = -1
+		return
+	}
+	d.window[key] = num
+}
+
+// loadEdits reads edits/<n>.json: the comments of issue n, each as
+// {"login","body","more","edits":[{"createdAt","editedAt"}]} with body cut to its
+// first line. Only a queen's sticky comment of a key is kept. A comment whose
+// history was cut short ("more") cannot show every scope, so it fails closed.
+func (d *data) loadEdits() {
+	names, ok := d.names(inEdits, false, inEdits)
+	d.have[inEdits] = ok
+	for _, n := range names {
+		num, ok := issueNumber(n)
+		if !ok {
+			d.refuse(inEdits)
+			continue
+		}
+		b, ok := d.readFile(inEdits, inEdits, n)
+		if !ok {
+			continue
+		}
+		var cs []struct {
+			Login string `json:"login"`
+			Body  string `json:"body"`
+			More  bool   `json:"more"`
+			Edits []struct {
+				Created string `json:"createdAt"`
+				Edited  string `json:"editedAt"`
+			} `json:"edits"`
+		}
+		if !decode(b, &cs) {
+			d.unparse(inEdits)
+			continue
+		}
+		d.edits[num] = map[string][]time.Time{}
+		for _, c := range cs {
+			line := firstLine(c.Body)
+			const head, tail = "<!-- waggle:claim v1 key=", " -->"
+			if !d.queens[strings.ToLower(c.Login)] || !strings.HasPrefix(line, head) || !strings.HasSuffix(line, tail) {
+				continue
+			}
+			key := strings.TrimSuffix(strings.TrimPrefix(line, head), tail)
+			if line != mirror.Marker(key) {
+				continue
+			}
+			if c.More {
+				d.cut[inEdits]++
+			}
+			for _, e := range c.Edits {
+				// editedAt is the moment the edit was made. createdAt is when
+				// GitHub stored the record and stands in when editedAt is null.
+				t := ptime(e.Edited)
+				if t.IsZero() {
+					t = ptime(e.Created)
+				}
+				if t.IsZero() {
+					d.unparse(inEdits)
+					continue
+				}
+				d.edits[num][key] = append(d.edits[num][key], t)
+			}
+		}
+	}
+}
+
 func (d *data) loadPRs() {
-	b, ok := d.readFile(inPRs, "prs.json")
+	b, ok := d.readMax(inPRs, maxBig, "prs.json")
 	var rows []struct {
-		Number  int    `json:"number"`
-		State   string `json:"state"`
-		Title   string `json:"title"`
-		User    string `json:"user"`
-		Head    string `json:"head"`
-		Created string `json:"created_at"`
-		Closed  string `json:"closed_at"`
-		Merged  string `json:"merged_at"`
+		Number  int      `json:"number"`
+		State   string   `json:"state"`
+		Title   string   `json:"title"`
+		User    string   `json:"user"`
+		Head    string   `json:"head"`
+		Created string   `json:"created_at"`
+		Closed  string   `json:"closed_at"`
+		Merged  string   `json:"merged_at"`
+		Body    string   `json:"body"`
+		Commits []string `json:"commits"` // the commit messages
 	}
 	if !ok {
 		return
@@ -366,9 +458,20 @@ func (d *data) loadPRs() {
 	}
 	d.have[inPRs] = true
 	for _, r := range rows {
+		text := strings.Join(r.Commits, "\n\n")
+		if len(r.Body) >= maxText || len(text) >= maxText {
+			d.cut[inPRs]++ // a trailer may lie past the cap
+		}
 		d.prs = append(d.prs, pull{r.Number, r.State, claims.CapText(r.Title, maxTitle) + " " + claims.CapText(r.Head, maxTitle),
-			r.User, ptime(r.Created), ptime(r.Closed), ptime(r.Merged)})
+			r.User, ptime(r.Created), ptime(r.Closed), ptime(r.Merged), cutTo(r.Body, maxText) + "\n\n" + cutTo(text, maxText)})
 	}
+}
+
+func cutTo(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 // loadMsgs reads the JSON lines of every file in chat/ or mail/ and returns
@@ -442,25 +545,20 @@ func (d *data) buildHolds() {
 			id := r.Holder + "@" + r.ClaimedAt.Format(time.RFC3339)
 			h := byStart[id]
 			if h == nil {
-				h = &hold{key: key, holder: r.Holder, claimed: r.ClaimedAt, issue: r.Issue}
+				h = &hold{key: key, holder: r.Holder, claimed: r.ClaimedAt}
 				byStart[id] = h
 				order = append(order, id)
 			}
 			if e := r.EffectiveExpiry(); e.After(h.end) {
 				h.end = e
 			}
-			if r.ScopedAt.After(h.scoped) {
-				h.scoped = r.ScopedAt
-			}
-			if r.Issue != 0 {
-				h.issue = r.Issue
+			if !r.ScopedAt.IsZero() && !slices.ContainsFunc(h.scopes, r.ScopedAt.Equal) {
+				h.scopes = append(h.scopes, r.ScopedAt)
 			}
 		}
 		for _, id := range order {
 			h := byStart[id]
-			if h.issue == 0 && strings.HasPrefix(key, "gh-") {
-				fmt.Sscanf(key, "gh-%d", &h.issue)
-			}
+			h.issue = d.mirrorIssue(key)
 			for _, e := range d.log {
 				if e.Key == key && e.Holder == h.holder && !e.At.Before(h.claimed) && (!h.closed || e.At.Before(h.end)) {
 					h.end, h.closed = e.At, true
@@ -477,6 +575,21 @@ func (d *data) buildHolds() {
 	})
 }
 
+// mirrorIssue finds the issue that mirrors a claim key, or 0. A GitHub issue
+// claim is mirrored on its own issue (key gh-N). A Backlog.md claim is mirrored
+// on its window issue, found by the marker in the issue body: the record carries
+// no issue number (internal/claims/mirror never reads Record.Issue).
+func (d *data) mirrorIssue(key string) int {
+	var n int
+	if _, err := fmt.Sscanf(key, "gh-%d", &n); err == nil && fmt.Sprintf("gh-%d", n) == key {
+		return n
+	}
+	if n := d.window[key]; n > 0 {
+		return n
+	}
+	return 0
+}
+
 // need names the first input a line cannot do without, or "".
 func (d *data) need(inputs ...string) string {
 	for _, in := range inputs {
@@ -485,6 +598,9 @@ func (d *data) need(inputs ...string) string {
 		}
 		if n := d.skipped[in]; n > 0 {
 			return fmt.Sprintf("%d %s files over 64 KiB skipped", n, in)
+		}
+		if n := d.cut[in]; n > 0 {
+			return fmt.Sprintf("%d %s rows over the export cap or cut short", n, in)
 		}
 		if n := d.bad[in]; n > 0 {
 			return fmt.Sprintf("%d %s files or lines refused, unparsed or unreadable", n, in)
@@ -510,6 +626,18 @@ func (d *data) namedKeys(p pull) []string {
 	for k := range d.recs {
 		if hasWord(text, k) {
 			out = append(out, k)
+		}
+	}
+	// The body and commit messages name a task by trailer only: a passing
+	// mention of an id in prose does not claim it (docs/claims.md, release on merge).
+	for _, m := range trailer.FindAllStringSubmatch(p.text, -1) {
+		out = append(out, strings.ToLower(m[1]))
+	}
+	for _, m := range closesRef.FindAllStringSubmatch(p.text, -1) {
+		if n := atoi(m[1]); n > 0 {
+			if _, ok := d.issues[n]; ok {
+				out = append(out, fmt.Sprintf("gh-%d", n))
+			}
 		}
 	}
 	sort.Strings(out)
@@ -574,8 +702,15 @@ func (d *data) line1() result {
 		return fail("0", w)
 	}
 	set := map[string]bool{}
-	count := func(s time.Time, dur time.Duration, key string) {
-		if dur > holdMin && d.dayOf(s) >= 3 {
+	// Only the part of an overlap from the start of day 3 on is judged. Double
+	// holds need more than the tolerance of one renewal interval of it; two open
+	// pull requests on one task count at any length.
+	from := d.start.Add(3 * day)
+	count := func(s time.Time, dur, tolerance time.Duration, key string) {
+		if s.Before(from) {
+			dur -= from.Sub(s)
+		}
+		if dur > tolerance {
 			set[key] = true
 		}
 	}
@@ -583,7 +718,7 @@ func (d *data) line1() result {
 		for _, b := range d.holds[i+1:] {
 			if a.key == b.key && a.holder != b.holder {
 				s, dur := overlap(a.claimed, a.end, b.claimed, b.end)
-				count(s, dur, a.key)
+				count(s, dur, holdMin, a.key)
 			}
 		}
 	}
@@ -598,7 +733,7 @@ func (d *data) line1() result {
 			for _, ka := range d.namedKeys(a) {
 				for _, kb := range d.namedKeys(b) {
 					if ka == kb {
-						count(s, dur, ka)
+						count(s, dur, 0, ka)
 					}
 				}
 			}
@@ -612,6 +747,9 @@ func (d *data) line1() result {
 func (d *data) line2() result {
 	if w := d.need(inChat); w != "" {
 		return fail("0", w)
+	}
+	if d.bad[inRace] > 0 || d.skipped[inRace] > 0 {
+		return fail("0", "race.json refused, unparsed, unreadable or over 64 KiB")
 	}
 	refusals, unnamed := 0, 0
 	for _, m := range d.chat {
@@ -637,10 +775,18 @@ func (d *data) line2() result {
 }
 
 // done reports whether the task behind a key was finished at time t: a merged
-// pull request naming it at or before t, or, for a GitHub issue, closed_at at
+// pull request naming it from the claim start to t, or, for a GitHub issue, closed_at at
 // or before t. The head status of a task file is never used: it says nothing
 // about t.
-func (d *data) done(key string, t time.Time) bool {
+func (d *data) done(key, holder string, t time.Time) bool {
+	// A merge counts only from the start of the claim that expired: the latest
+	// claim of the holder at or before t. With no such claim it counts nothing.
+	var began time.Time
+	for _, h := range d.holds {
+		if h.key == key && strings.EqualFold(h.holder, holder) && !h.claimed.After(t) && h.claimed.After(began) {
+			began = h.claimed
+		}
+	}
 	nums := map[int]bool{}
 	for _, rs := range d.recs[key] {
 		if rs.Source == claims.SourceGitHub {
@@ -658,7 +804,7 @@ func (d *data) done(key string, t time.Time) bool {
 		}
 	}
 	for _, p := range d.prs {
-		if !p.merge.IsZero() && !p.merge.After(t) {
+		if !began.IsZero() && !p.merge.IsZero() && !p.merge.After(t) && !p.merge.Before(began) {
 			for _, k := range d.namedKeys(p) {
 				if k == key {
 					return true
@@ -676,54 +822,57 @@ func (d *data) line3() result {
 	}
 	var keys []string
 	for _, e := range d.log {
-		if e.Reason == claims.ReasonExpired && d.inWindow(e.At) && !d.done(e.Key, e.At) {
+		if e.Reason == claims.ReasonExpired && d.inWindow(e.At) && !d.done(e.Key, e.Holder, e.At) {
 			keys = append(keys, e.Key)
 		}
 	}
 	return result{len(keys) <= 3, fmt.Sprint(len(keys)), "expired while open, at most 3", dedupeSorted(keys)}
 }
 
-// firstAtOrAfter finds the first mirror event for key at or after t.
-func firstAtOrAfter(ts []tev, key string, t time.Time) (time.Duration, bool) {
+// firstAtOrAfter finds the first time in ts at or after t.
+func firstAtOrAfter(ts []time.Time, t time.Time) (time.Duration, bool) {
 	best, found := time.Duration(0), false
 	for _, e := range ts {
-		if e.key != "" && e.key != key {
-			continue
-		}
-		if dd := e.at.Sub(t); dd >= 0 && (!found || dd < best) {
+		if dd := e.Sub(t); dd >= 0 && (!found || dd < best) {
 			best, found = dd, true
 		}
 	}
 	return best, found
 }
 
-// line4: mirror lag and drift.
+// line4: mirror lag and drift. Lag and release drift read the claimed label
+// events of the claim's issue. Scope drift reads the edit history of the sticky
+// comment: each scope change must meet an edit within 16 minutes of its
+// scoped_at, whatever edits follow it. A claim whose issue cannot be resolved
+// fails the line.
 func (d *data) line4() result {
-	if w := d.need(inClaims, inTimelines); w != "" {
+	if w := d.need(inClaims, inLog, inIssues, inTimelines, inEdits); w != "" {
 		return fail("0", w)
 	}
 	var lags []float64
 	var late []string
 	for _, h := range d.holds {
-		if h.issue == 0 || !d.inWindow(h.claimed) {
+		if !d.inWindow(h.claimed) {
+			continue
+		}
+		if h.issue == 0 {
+			late = append(late, h.key)
 			continue
 		}
 		ts, ok := d.timelines[h.issue]
-		lag, seen := firstAtOrAfter(ts, h.key, h.claimed)
+		lag, seen := firstAtOrAfter(ts, h.claimed)
 		if !ok || !seen {
 			late = append(late, h.key)
 			continue
 		}
 		lags = append(lags, lag.Seconds())
-		changes := []time.Time{h.scoped}
 		if h.closed {
-			changes = append(changes, h.end)
-		}
-		for _, c := range changes {
-			if c.IsZero() {
-				continue
+			if dd, seen := firstAtOrAfter(ts, h.end); !seen || dd > driftMax {
+				late = append(late, h.key)
 			}
-			if dd, seen := firstAtOrAfter(ts, h.key, c); !seen || dd > driftMax {
+		}
+		for _, sc := range h.scopes {
+			if dd, seen := firstAtOrAfter(d.edits[h.issue][h.key], sc); !seen || dd > driftMax {
 				late = append(late, h.key)
 			}
 		}
@@ -733,7 +882,7 @@ func (d *data) line4() result {
 	}
 	med := median(lags)
 	late = dedupeSorted(late)
-	why := fmt.Sprintf("median lag seconds, %d changes over 16 minutes", len(late))
+	why := fmt.Sprintf("median lag seconds, %d keys with a change over 16 minutes late or an issue not found", len(late))
 	return result{med < lagMax && len(late) == 0, fmt.Sprintf("%g", med), why, late}
 }
 
@@ -793,7 +942,9 @@ func (d *data) line6() result {
 	for _, m := range d.chat {
 		k := m.file + "\x00" + m.id
 		switch {
-		case m.typ == "call" && toolNames[m.tool] && m.id != "":
+		case m.typ == "call" && toolNames[m.tool] && m.id == "":
+			unpaired++ // no id, so no result can pair with it
+		case m.typ == "call" && toolNames[m.tool]:
 			if _, dup := calls[k]; dup {
 				unpaired++ // the earlier call never got a result
 			}
@@ -965,24 +1116,38 @@ func capAll(s []string) []string {
 
 // reportPathOK refuses a report file that is a symlink or lies inside the data
 // folder, so the run can never change what it reads.
-func reportPathOK(dir, report string) bool {
-	if fi, err := os.Lstat(report); err == nil && !fi.Mode().IsRegular() {
-		return false
+//
+// It returns the path to write. The parent is split off the raw string, never
+// cleaned, and resolved physically, so "link/../x" means the parent of the
+// link's target. The check and the write use that one resolved path. A file with
+// more than one link is refused: a hard link into the folder looks like an
+// outside file.
+func reportPathOK(dir, report string) (string, bool) {
+	i := strings.LastIndex(report, string(filepath.Separator))
+	parent, base := ".", report
+	if i >= 0 {
+		parent, base = report[:i+1], report[i+1:]
+	}
+	if base == "" || base == "." || base == ".." {
+		return "", false
 	}
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return false
+		return "", false
 	}
-	abs, err := filepath.Abs(report)
+	parent, err = filepath.EvalSymlinks(parent)
 	if err != nil {
-		return false
+		return "", false
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
-	if err != nil {
-		return false
+	if parent, err = filepath.Abs(parent); err != nil {
+		return "", false
 	}
-	rel, err := filepath.Rel(root, filepath.Join(parent, filepath.Base(abs)))
-	return err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	path := filepath.Join(parent, base)
+	if fi, err := os.Lstat(path); err == nil && (!fi.Mode().IsRegular() || linkCount(fi) != 1) {
+		return "", false
+	}
+	rel, err := filepath.Rel(root, path)
+	return path, err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func (d *data) recordCount() int {
@@ -1020,20 +1185,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	d := &data{dir: *dir, start: s, end: e.Add(day), queens: map[string]bool{}, have: map[string]bool{},
 		skipped: map[string]int{}, bad: map[string]int{}, recs: map[string][]claims.Record{}, issues: map[int]time.Time{},
-		timelines: map[int][]tev{}, tasks: map[string]bool{}}
+		timelines: map[int][]time.Time{}, tasks: map[string]bool{}, window: map[string]int{},
+		edits: map[int]map[string][]time.Time{}, cut: map[string]int{}}
 	for _, q := range strings.Split(*queens, ",") {
-		d.queens[strings.ToLower(strings.TrimSpace(q))] = true
+		if q = strings.ToLower(strings.TrimSpace(q)); q != "" {
+			d.queens[q] = true
+		}
+	}
+	if len(d.queens) == 0 {
+		fmt.Fprintln(stderr, "measure: --queens names no login")
+		return 2
+	}
+	out := ""
+	if *reportPath != "" {
+		var ok bool
+		if out, ok = reportPathOK(*dir, *reportPath); !ok {
+			fmt.Fprintln(stderr, "measure: the report path is inside the data folder, a symlink or a linked file")
+			return 2
+		}
 	}
 	d.load()
 	rs := d.lines()
 	text, all := render(rs)
 	fmt.Fprint(stdout, text)
-	if *reportPath != "" {
-		if !reportPathOK(*dir, *reportPath) {
-			fmt.Fprintln(stderr, "measure: the report path is inside the data folder or a symlink")
-			return 2
-		}
-		if err := os.WriteFile(*reportPath, []byte(d.report(*repo, text, rs)), 0o644); err != nil {
+	if out != "" {
+		if err := os.WriteFile(out, []byte(d.report(*repo, text, rs)), 0o644); err != nil {
 			fmt.Fprintln(stderr, "measure: cannot write the report")
 			return 2
 		}
