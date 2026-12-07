@@ -8292,3 +8292,22 @@
 **Keeper choice:** Option 1, approved by the Head Keeper on 2026-12-06, read at 7:19 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e6724), in the words "Release Waggle v0.1.5 now? -> Yes, tag it" and "Move Expo's open backlog into claimable task files, with one combined change and a short TODO.md freeze? -> Yes, with your picks"
 
 **Rationale:** The picks map to the T-144 questions as follows. A1 is Q-T144-4 option (b): the dash.ts reader ships in the same Expo PR as the move. B1 is Q-T144-6 option (a): Expo's own file assignment, with TODO.md frozen from assignment to merge. C is Q-T144-1 (a): open rows only. D is Q-T144-2 (a): prefix expo, ids like EXPO-12, the Expo T- id first in the title. E is Q-T144-3 (a): statuses To Do, In Progress, In Review, Blocked, Done plus a ready label. F is Q-T144-5 (a): no GitHub issues made by hand. G is Q-T144-7 (a): the scout.md edit goes in its own signed control PR, batched with T-138's queen.md edit. H is Q-T144-8 (a): the other queen reviews the Expo PR at the exact head. The six scout defaults in T-144 section 13 stand with them. v0.1.5 was tagged at 7af8d89 after main was green there; the release run passed build and both smoke jobs, and the draft was published under the same approval. The hive pin does not move under this decision.
+
+## D-428: gate-demo v0.1.5 bump PR #4: admin bypass for this one bump
+
+- **Date:** 2026-12-07
+- **Kind:** technical
+- **Tickets:** none
+- **Supersedes:** none
+
+**Question:** May the gate-demo pin bump to v0.1.5 (waggle-sh/gate-demo PR #4, head 93a175c, pin 069ab5c to 7af8d89) merge with an admin bypass?
+
+**Options considered:**
+1. Bypass for this bump only
+2. Leave PR #4 open until a bump can pass the gate without a bypass
+
+**Hive recommendation:** Bypass for this bump only
+
+**Keeper choice:** Option 1, approved by the Head Keeper on 2026-12-06, read at 7:31 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e6742), in the words "Yes, bypass for this bump". The orchestrator merged PR #4 at head 93a175c with an admin bypass as merge commit 81b855e (2026-12-07T03:31:03Z).
+
+**Rationale:** The bump is the only diff waggle upgrade --apply --pr writes for a gate-only repo: the pin and the gate workflow render. Its commit is a Head Keeper: maintainer commit and its paths are hardcoded Tier 3, so the gate fails it by design (docs/gate.md sections 2 and 5); PR #3 merged the same way on 2026-12-01. The release job did not open it because the WAGGLE_UPGRADE_TOKEN secret is unset, so it was opened by hand with the published v0.1.5 binary after its checksum matched SHA256SUMS. The waiver covers this one bump only; later bumps need their own ruling until one can pass without a bypass.
