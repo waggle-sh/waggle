@@ -10,7 +10,8 @@ vanished claims. These files run it every 15 minutes for one repository:
   `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes` and
   `NoNewPrivileges=yes`.
 - `waggle-sweep-run.sh`: takes a lock with `flock -n`, makes a fresh
-  no-checkout clone and runs the pinned binary with `--repo`.
+  empty repository with one remote (no clone: the sweep fetches only
+  `refs/waggle/*`) and runs the pinned binary with `--repo`.
 
 The sweep runs only the binary you built below. It never checks out or runs
 code from a pull request. One timer serves one repository; install a second

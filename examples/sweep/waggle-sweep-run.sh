@@ -1,6 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# One sweep run: a fresh no-checkout clone, then the pinned waggle binary.
+# One sweep run: a fresh empty repository with one remote, then the pinned
+# waggle binary. The sweep fetches only the refs it reads (refs/waggle/*), so
+# no clone of the repository's history or files is made (T-158).
 # Never checks out or runs PR code. Needs GITHUB_TOKEN and GITHUB_REPOSITORY
 # (owner/repo) in the environment; SWEEP_REMOTE is optional (default origin).
 set -eu
@@ -39,6 +41,7 @@ export GIT_CONFIG_VALUE_1='!f() { echo username=x-access-token; echo "password=$
 
 work="$state/work"
 rm -rf -- "$work"
-git clone --quiet --no-checkout --origin "$remote" -- "https://github.com/$repo.git" "$work"
+git init --quiet -- "$work"
+git -C "$work" remote add -- "$remote" "https://github.com/$repo.git"
 cd -- "$work"
 exec "$bin" sweep --remote "$remote" --repo "$repo" "$@"
