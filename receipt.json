@@ -1,12 +1,12 @@
 {
   "version": 1,
-  "source": "gate_run",
+  "source": "release",
   "ticket_id": "T-159",
   "keeper_id": "paulternate",
   "co_keepers": [],
   "role": "builder",
   "gate": "full",
-  "claimed_at": "2026-12-07T22:01:49Z",
+  "claimed_at": "2026-12-08T19:43:06Z",
   "branches": [
     "t-159",
     "t-159b",
@@ -24,5 +24,5 @@
   "released_by": "paulternate",
   "status": "merged",
   "incomplete": false,
-  "merge_proof": "binding"
+  "merge_proof": "forge"
 }
