@@ -5,10 +5,11 @@
   "role": "builder",
   "gate": "full",
   "directories": [
-    "cmd/waggle"
+    "cmd/waggle",
+    "docs/claims.md"
   ],
-  "claimed_at": "2026-12-08T12:09:12Z",
-  "expires_at": "2026-12-09T12:09:12Z",
+  "claimed_at": "2026-12-08T19:41:29Z",
+  "expires_at": "2026-12-08T21:41:29Z",
   "branches": [
     "t-159",
     "t-159b",
