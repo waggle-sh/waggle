@@ -8330,3 +8330,22 @@
 **Keeper choice:** Option 1, directed by the Head Keeper on 2026-12-07, read at 12:39 PM Pacific Time (relayed in writing by the orchestrator, Orca item 171, event e7381), after he signed PR #438 a second time: he should never sign the same change twice again; when several PRs need his approval, merge order is fixed before he is asked, and a signed PR merges before anything else lands on main.
 
 **Rationale:** The main ruleset requires up-to-date branches, so every merge leaves the other open PRs behind main. Catching one up moves its head, which voids a waggle-approve comment or a signature bound to the old head. On 2026-12-07, merging #437 first left the signed #438 behind; its catch-up (patch-id unchanged) cost a second signature. Rules: (1) when two or more PRs wait on the Head Keeper, the queen states their merge order in the ask, and the orchestrator asks in that order; (2) a PR that needs his signature is caught up first, signed, and merged before any other PR lands on main; (3) every ask names the login (paulternate) and the form: a gh pr comment line, or the waggle-sign.sh line with the expected head; (4) the other account's approving review, which the ruleset needs on a PR opened by the queen's account, is queued with the guards, before the ask; (5) a hive-only PR needs his comment, never his signature, since waggle-sign.sh adds an empty commit that moves the head.
+
+## D-430: The three T-138 measuring script calls are confirmed
+
+- **Date:** 2026-12-08
+- **Kind:** scope
+- **Tickets:** T-138
+- **Supersedes:** none
+
+**Question:** Does the Head Keeper confirm the three calls the T-138 measuring script made in review: the line 4 exports (Q-T138-7), the budget stop crossing at 1474 added non-test lines against a stop of 1400 with no split (Q-T138-8), and reading trailers from the last paragraph of a commit message only, the git trailer rule (Q-T138-9)?
+
+**Options considered:**
+1. Confirm all three
+2. Send one or more back for a change before merge
+
+**Hive recommendation:** Confirm all three
+
+**Keeper choice:** Option 1, confirmed by the Head Keeper on 2026-12-08 (relayed in writing by the orchestrator, Orca item 171, event e7800), in the words "Yes, all three". PR #440 merges with the script as built.
+
+**Rationale:** The calls were made in review of PR #440 and checked by its guard chain (two guards at 2817a16, confirming rounds through b36268d) and the paulternate cross-review at b36268d. The stop crossing came from four fix rounds on the same scope. Thresholds are unchanged from T-124 section 9.
