@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "key": "bl-demo-1",
+  "source": "backlog",
+  "task": "DEMO-1",
+  "title": "Fix the sample sync",
+  "holder": "queen-a",
+  "lead": "laptop-queen",
+  "workers": [],
+  "paths": ["src/sync"],
+  "scoped_at": "2026-12-10T09:10:00Z",
+  "claimed_at": "2026-12-10T09:00:00Z",
+  "renewed_at": "2026-12-10T09:30:00Z",
+  "expires_at": "2026-12-10T11:30:00Z"
+}

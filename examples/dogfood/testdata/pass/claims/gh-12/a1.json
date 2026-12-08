@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "key": "gh-12",
+  "source": "github",
+  "task": "12",
+  "title": "Sample issue twelve",
+  "holder": "queen-b",
+  "lead": "aws-queen",
+  "workers": [],
+  "paths": [],
+  "claimed_at": "2026-12-11T09:00:00Z",
+  "renewed_at": "2026-12-11T09:30:00Z",
+  "expires_at": "2026-12-11T11:30:00Z"
+}
