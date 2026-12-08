@@ -88,6 +88,7 @@ func TestFrontMatterHostileInputs(t *testing.T) { // F3
 		"---\n" + strings.Repeat("a", 1<<20), "---\nk: [[[[]]]]\n---\n", "---\n:\n---\n", "---\n: x\n---\n",
 		"---\n-\n---\n", "---\nk:\n-\n- \n---\n", "---\nk: [,]\n---\n", "---\nk: [\n---\n", "---", "---\r", "---\n---",
 		"---\nk: \"\\u00e9\"\n---\n", "---\n#\n---\n", "---\n\n\n---\n", "---\nk:\n  nested: 1\n---\n",
+		"---\nk: >-\n" + strings.Repeat("  x\n\n", 400) + "---\n", "---\nk: |\n" + strings.Repeat(" ", 3000) + "\n---\n",
 	}
 	// Each loop iteration is counted, not timed. Every loop advances over its
 	// input, and a value is read at most a few times (key scan, value scan), so
