@@ -60,6 +60,17 @@ type nextSkip struct {
 type tryRecord struct {
 	Key  string `json:"key"`
 	Code string `json:"code"`
+	// Holder is the login that holds the key when the try lost to a live
+	// claim (already_claimed), else empty (T-159).
+	Holder string `json:"holder,omitempty"`
+}
+
+// triedLine is the text line for one failed try; a lost race names the holder.
+func triedLine(t tryRecord) string {
+	if t.Holder != "" {
+		return fmt.Sprintf("waggle next: tried %s: %s (held by %s)", clean(t.Key), t.Code, clean(t.Holder))
+	}
+	return fmt.Sprintf("waggle next: tried %s: %s", clean(t.Key), t.Code)
 }
 
 type tryResult struct{ Task source.Task }
@@ -138,7 +149,12 @@ func claimTries(offered []source.Task, try func(source.Task) error) (claimed *tr
 			return &tryResult{t}, tried, nil
 		}
 		ce := asClaimError(err)
-		tried = append(tried, tryRecord{t.Key, ce.code})
+		rec := tryRecord{Key: t.Key, Code: ce.code}
+		var he *store.HeldError
+		if ce.code == "already_claimed" && errors.As(err, &he) && he.Held != nil {
+			rec.Holder = he.Held.Record.Holder
+		}
+		tried = append(tried, rec)
 		if !slices.Contains(retryCodes, ce.code) {
 			return nil, tried, err
 		}
@@ -387,7 +403,7 @@ func runNext(args []string, stdout, stderr io.Writer, getenv func(string) string
 		return 0
 	}
 	for _, t := range out.Tried {
-		fmt.Fprintf(o.stderr, "waggle next: tried %s: %s\n", clean(t.Key), t.Code)
+		fmt.Fprintln(o.stderr, triedLine(t))
 	}
 	switch {
 	case chosen == nil:
@@ -407,7 +423,7 @@ func nextFail(o taskOut, out nextJSON, warns []string, key string, err error) in
 	o.warn(warns)
 	for _, t := range out.Tried {
 		if !o.asJSON {
-			fmt.Fprintf(o.stderr, "waggle next: tried %s: %s\n", clean(t.Key), t.Code)
+			fmt.Fprintln(o.stderr, triedLine(t))
 		}
 	}
 	ce := asClaimError(err)

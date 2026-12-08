@@ -8311,3 +8311,22 @@
 **Keeper choice:** Option 1, approved by the Head Keeper on 2026-12-06, read at 7:31 PM Pacific Time (relayed in writing by the orchestrator, Orca item 11, event e6742), in the words "Yes, bypass for this bump". The orchestrator merged PR #4 at head 93a175c with an admin bypass as merge commit 81b855e (2026-12-07T03:31:03Z).
 
 **Rationale:** The bump is the only diff waggle upgrade --apply --pr writes for a gate-only repo: the pin and the gate workflow render. Its commit is a Head Keeper: maintainer commit and its paths are hardcoded Tier 3, so the gate fails it by design (docs/gate.md sections 2 and 5); PR #3 merged the same way on 2026-12-01. The release job did not open it because the WAGGLE_UPGRADE_TOKEN secret is unset, so it was opened by hand with the published v0.1.5 binary after its checksum matched SHA256SUMS. The waiver covers this one bump only; later bumps need their own ruling until one can pass without a bypass.
+
+## D-429: Merge order is fixed before the Head Keeper is asked, and a signed PR merges first
+
+- **Date:** 2026-12-07
+- **Kind:** policy
+- **Tickets:** T-138, T-144
+- **Supersedes:** none
+
+**Question:** How does the queen keep the Head Keeper from approving or signing the same change twice when several PRs wait on him at once?
+
+**Options considered:**
+1. Fix the merge order before asking, and merge a signed PR before anything else lands on main
+2. Keep asking per PR as each one becomes ready
+
+**Hive recommendation:** Fix the merge order before asking, and merge a signed PR before anything else lands on main
+
+**Keeper choice:** Option 1, directed by the Head Keeper on 2026-12-07, read at 12:39 PM Pacific Time (relayed in writing by the orchestrator, Orca item 171, event e7381), after he signed PR #438 a second time: he should never sign the same change twice again; when several PRs need his approval, merge order is fixed before he is asked, and a signed PR merges before anything else lands on main.
+
+**Rationale:** The main ruleset requires up-to-date branches, so every merge leaves the other open PRs behind main. Catching one up moves its head, which voids a waggle-approve comment or a signature bound to the old head. On 2026-12-07, merging #437 first left the signed #438 behind; its catch-up (patch-id unchanged) cost a second signature. Rules: (1) when two or more PRs wait on the Head Keeper, the queen states their merge order in the ask, and the orchestrator asks in that order; (2) a PR that needs his signature is caught up first, signed, and merged before any other PR lands on main; (3) every ask names the login (paulternate) and the form: a gh pr comment line, or the waggle-sign.sh line with the expected head; (4) the other account's approving review, which the ruleset needs on a PR opened by the queen's account, is queued with the guards, before the ask; (5) a hive-only PR needs his comment, never his signature, since waggle-sign.sh adds an empty commit that moves the head.
