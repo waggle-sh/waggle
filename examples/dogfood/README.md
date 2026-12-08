@@ -110,17 +110,19 @@ messages (capped at 16 KiB per message), and join the two:
 ```sh
 gh api --paginate 'repos/OWNER/REPO/pulls?state=all' \
   --jq '.[] | {number, state, title, user: .user.login, head: .head.ref, created_at, closed_at, merged_at, body: ((.body // "")[0:16384])}' | jq -s . > prs-list.json
-set -o pipefail
-for n in $(jq -r '.[].number' prs-list.json); do
-  gh api --paginate "repos/OWNER/REPO/pulls/$n/commits" \
-    --jq '.[] | .commit.message[0:16384]' | jq -s --argjson n "$n" '{number: $n, commits: .}' || exit 1
-done > prs-commits.jsonl
+(
+  set -o pipefail
+  for n in $(jq -r '.[].number' prs-list.json); do
+    gh api --paginate "repos/OWNER/REPO/pulls/$n/commits" \
+      --jq '.[] | .commit.message[0:16384] | tojson' | jq -s --argjson n "$n" '{number: $n, commits: .}' || exit 1
+  done
+) > prs-commits.jsonl || echo "commit export failed; do not use prs-commits.jsonl" >&2
 jq -s . prs-commits.jsonl > prs-commits.json
 jq --slurpfile c prs-commits.json \
   '[.[] | . as $p | $p + {commits: ([$c[0][] | select(.number == $p.number) | .commits] | first)}]' prs-list.json > prs.json
 ```
 
-A failed commit call stops the loop, and a pull request whose list was not
+`gh --jq` prints a string result without JSON quotes, so each message is passed through `tojson` first. A failed commit call stops the loop (inside a subshell, so a pasted block does not close your shell), and a pull request whose list was not
 fetched gets `commits: null`. A row with `commits` missing or null counts as cut,
 so lines 1, 5 and 8 fail on it. `gh` returns at most 250 commits per pull
 request, silently, so a pull request with exactly 250 counts as cut too.
