@@ -30,9 +30,14 @@ const (
 // defaultNextOrder is the source order of T-124 4.4.
 var defaultNextOrder = []string{claims.SourceBacklog, claims.SourceGitHub, claims.SourceHive}
 
+// nextAPIBase is the GitHub API the issue source reads, the same host sweep
+// uses. An empty base gave a request with no host, so next never read issues
+// (T-160). Tests point it at a local server.
+var nextAPIBase = "https://api.github.com"
+
 // newIssueLister opens the GitHub issue lister. Tests replace it.
 var newIssueLister = func(repository, token string) (source.IssueLister, error) {
-	return forge.NewTokenIssueLister(repository, token, "")
+	return forge.NewTokenIssueLister(repository, token, nextAPIBase)
 }
 
 // afterPick runs once after the offered list is fixed and before the first
