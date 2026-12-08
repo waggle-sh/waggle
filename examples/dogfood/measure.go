@@ -72,7 +72,7 @@ type pull struct {
 	num                    int
 	state, title, user     string
 	created, closed, merge time.Time
-	text                   string // body and commit messages: read for trailers only
+	msgs                   []string // the body and each commit message, kept apart: read for trailers only
 }
 
 type msg struct {
@@ -463,15 +463,19 @@ func (d *data) loadPRs() {
 	d.have[inPRs] = true
 	for _, r := range rows {
 		var text string
+		msgs := []string{cutTo(r.Body, maxText)}
 		if r.Commits != nil {
 			text = strings.Join(*r.Commits, "\n\n")
+			for _, c := range *r.Commits {
+				msgs = append(msgs, cutTo(c, maxText))
+			}
 		}
 		// gh returns at most 250 commits per PR, so exactly 250 may be a cut list.
 		if r.Commits == nil || len(*r.Commits) >= 250 || len(r.Body) >= maxText || len(text) >= maxText {
 			d.cut[inPRs]++ // a trailer may lie past the cap
 		}
 		d.prs = append(d.prs, pull{r.Number, r.State, claims.CapText(r.Title, maxTitle) + " " + claims.CapText(r.Head, maxTitle),
-			r.User, ptime(r.Created), ptime(r.Closed), ptime(r.Merged), cutTo(r.Body, maxText) + "\n\n" + cutTo(text, maxText)})
+			r.User, ptime(r.Created), ptime(r.Closed), ptime(r.Merged), msgs})
 	}
 }
 
@@ -636,16 +640,19 @@ func (d *data) namedKeys(p pull) []string {
 			out = append(out, k)
 		}
 	}
-	// The body and commit messages name a task by trailer only: a passing
-	// mention of an id in prose does not claim it (docs/claims.md, release on merge).
-	body := unquoted(p.text)
-	for _, m := range trailer.FindAllStringSubmatch(body, -1) {
-		out = append(out, strings.ToLower(m[1]))
-	}
-	for _, m := range closesRef.FindAllStringSubmatch(body, -1) {
-		if n := atoi(m[1]); n > 0 {
-			if _, ok := d.issues[n]; ok {
-				out = append(out, fmt.Sprintf("gh-%d", n))
+	// The body and each commit message name a task by trailer only, read as git
+	// reads trailers: in the last paragraph of that message. A passing mention
+	// of an id in prose does not claim it (docs/claims.md, release on merge).
+	for _, msg := range p.msgs {
+		last := lastParagraph(msg)
+		for _, m := range trailer.FindAllStringSubmatch(last, -1) {
+			out = append(out, strings.ToLower(m[1]))
+		}
+		for _, m := range closesRef.FindAllStringSubmatch(last, -1) {
+			if n := atoi(m[1]); n > 0 {
+				if _, ok := d.issues[n]; ok {
+					out = append(out, fmt.Sprintf("gh-%d", n))
+				}
 			}
 		}
 	}
@@ -653,19 +660,19 @@ func (d *data) namedKeys(p pull) []string {
 	return dedupe(out)
 }
 
-// unquoted drops the lines of ``` fenced blocks and lines indented 4 or more
-// spaces or by a tab: a trailer shown as an example is not one.
-func unquoted(s string) string {
-	var out []string
-	fenced := false
-	for _, l := range strings.Split(s, "\n") {
-		if strings.HasPrefix(strings.TrimLeft(l, " \t"), "```") {
-			fenced = !fenced
-		} else if !fenced && !strings.HasPrefix(l, "    ") && !strings.HasPrefix(l, "\t") {
-			out = append(out, l)
-		}
+// lastParagraph returns the text after the last blank line of a message, with
+// trailing blank lines and trailing whitespace ignored and CRLF read as LF.
+func lastParagraph(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	end := len(lines)
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
 	}
-	return strings.Join(out, "\n")
+	start := end
+	for start > 0 && strings.TrimSpace(lines[start-1]) != "" {
+		start--
+	}
+	return strings.Join(lines[start:end], "\n")
 }
 
 func dedupe(s []string) []string {

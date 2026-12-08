@@ -164,19 +164,21 @@ func TestTrailers(t *testing.T) {
 	}
 }
 
-// TestTrailerCode: a trailer in a fence or an indented block excuses nothing on
-// line 3, and a plain one still does.
-func TestTrailerCode(t *testing.T) {
+// TestTrailerLastParagraph: a trailer counts only in the last paragraph of the
+// body or of a commit message, so on line 3 a mid-body example excuses nothing
+// and a final-paragraph trailer does.
+func TestTrailerLastParagraph(t *testing.T) {
 	for name, c := range map[string]struct{ body, commit, want string }{
-		"fenced body":     {"Docs.\n\n```\nWaggle-Task: bl-demo-1\n```\n", "", "fail"},
-		"fenced closes":   {"```sh\nWaggle-Task: bl-demo-1\n```", "", "fail"},
-		"indented body":   {"Docs.\n\n    Waggle-Task: bl-demo-1\n", "", "fail"},
-		"tabbed body":     {"Docs.\n\n\tWaggle-Task: bl-demo-1\n", "", "fail"},
-		"fenced commit":   {"", "Docs\n\n```\nWaggle-Task: bl-demo-1\n```", "fail"},
-		"indented commit": {"", "Docs\n\n    Waggle-Task: bl-demo-1", "fail"},
-		"plain body":      {"Docs.\n\nWaggle-Task: bl-demo-1\n", "", "pass"},
-		"after a fence":   {"```\nx\n```\nWaggle-Task: bl-demo-1", "", "pass"},
-		"plain commit":    {"", "Docs\n\nWaggle-Task: bl-demo-1", "pass"},
+		"plain body":         {"Docs.\n\nWaggle-Task: bl-demo-1\n", "", "pass"},
+		"plain commit":       {"", "Docs\n\nWaggle-Task: bl-demo-1", "pass"},
+		"mid-body example":   {"Docs.\n\nWaggle-Task: bl-demo-1\n\nMore prose.\n", "", "fail"},
+		"tilde fence":        {"Docs.\n\n~~~\nWaggle-Task: bl-demo-1\n~~~\n\nMore prose.", "", "fail"},
+		"nested fence":       {"Docs.\n\n````md\n```\nWaggle-Task: bl-demo-1\n```\n````\n\nMore prose.", "", "fail"},
+		"mid-commit example": {"", "Docs\n\nWaggle-Task: bl-demo-1\n\nMore prose.", "fail"},
+		"unclosed fence":     {"Docs.\n\n```\nunclosed", "Docs\n\nWaggle-Task: bl-demo-1", "pass"},
+		"crlf body":          {"Docs.\r\n\r\nWaggle-Task: bl-demo-1\r\n", "", "pass"},
+		"trailing blanks":    {"Docs.\n\nWaggle-Task: bl-demo-1  \n \n\n", "", "pass"},
+		"no blank line":      {"Waggle-Task: bl-demo-1", "", "pass"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := fixture(t)

@@ -140,8 +140,9 @@ JSON lines: `call` and `result` lines share an `id`, and `tool` is `claim`,
    starts on day 2 and runs on counts for what remains. Two holds count when
    that remainder is over 30 minutes; two pull requests count at any length.
    A pull request names its task by title, branch, or a `Waggle-Task: KEY` or
-   `Closes #N` line in its body or commit messages (not inside a ``` fence or on
-   a line indented 4 spaces or a tab). It passes on zero claims;
+   `Closes #N` line in the last paragraph of its body or of a commit message,
+   read as git reads trailers (each message apart; a line elsewhere never
+   counts, whatever Markdown surrounds it). It passes on zero claims;
    the bar still fails through lines 4 and 5.
 2. `already_claimed` results in the chat export, each naming a holder; at
    least one race, real or `race.json` (its `date` must be a date; only the
