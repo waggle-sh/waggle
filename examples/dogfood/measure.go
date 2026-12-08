@@ -398,6 +398,7 @@ func (d *data) loadEdits() {
 			Edits []struct {
 				Created string `json:"createdAt"`
 				Edited  string `json:"editedAt"`
+				Editor  string `json:"editor"`
 			} `json:"edits"`
 		}
 		if !decode(b, &cs) {
@@ -419,6 +420,9 @@ func (d *data) loadEdits() {
 				d.cut[inEdits]++
 			}
 			for _, e := range c.Edits {
+				if !d.queens[strings.ToLower(e.Editor)] {
+					continue // only a queen's edit is the mirror's
+				}
 				// editedAt is the moment the edit was made. createdAt is when
 				// GitHub stored the record and stands in when editedAt is null.
 				t := ptime(e.Edited)
@@ -438,16 +442,16 @@ func (d *data) loadEdits() {
 func (d *data) loadPRs() {
 	b, ok := d.readMax(inPRs, maxBig, "prs.json")
 	var rows []struct {
-		Number  int      `json:"number"`
-		State   string   `json:"state"`
-		Title   string   `json:"title"`
-		User    string   `json:"user"`
-		Head    string   `json:"head"`
-		Created string   `json:"created_at"`
-		Closed  string   `json:"closed_at"`
-		Merged  string   `json:"merged_at"`
-		Body    string   `json:"body"`
-		Commits []string `json:"commits"` // the commit messages
+		Number  int       `json:"number"`
+		State   string    `json:"state"`
+		Title   string    `json:"title"`
+		User    string    `json:"user"`
+		Head    string    `json:"head"`
+		Created string    `json:"created_at"`
+		Closed  string    `json:"closed_at"`
+		Merged  string    `json:"merged_at"`
+		Body    string    `json:"body"`
+		Commits *[]string `json:"commits"` // the commit messages; null or missing: not fetched
 	}
 	if !ok {
 		return
@@ -458,8 +462,12 @@ func (d *data) loadPRs() {
 	}
 	d.have[inPRs] = true
 	for _, r := range rows {
-		text := strings.Join(r.Commits, "\n\n")
-		if len(r.Body) >= maxText || len(text) >= maxText {
+		var text string
+		if r.Commits != nil {
+			text = strings.Join(*r.Commits, "\n\n")
+		}
+		// gh returns at most 250 commits per PR, so exactly 250 may be a cut list.
+		if r.Commits == nil || len(*r.Commits) >= 250 || len(r.Body) >= maxText || len(text) >= maxText {
 			d.cut[inPRs]++ // a trailer may lie past the cap
 		}
 		d.prs = append(d.prs, pull{r.Number, r.State, claims.CapText(r.Title, maxTitle) + " " + claims.CapText(r.Head, maxTitle),
@@ -630,10 +638,11 @@ func (d *data) namedKeys(p pull) []string {
 	}
 	// The body and commit messages name a task by trailer only: a passing
 	// mention of an id in prose does not claim it (docs/claims.md, release on merge).
-	for _, m := range trailer.FindAllStringSubmatch(p.text, -1) {
+	body := unquoted(p.text)
+	for _, m := range trailer.FindAllStringSubmatch(body, -1) {
 		out = append(out, strings.ToLower(m[1]))
 	}
-	for _, m := range closesRef.FindAllStringSubmatch(p.text, -1) {
+	for _, m := range closesRef.FindAllStringSubmatch(body, -1) {
 		if n := atoi(m[1]); n > 0 {
 			if _, ok := d.issues[n]; ok {
 				out = append(out, fmt.Sprintf("gh-%d", n))
@@ -642,6 +651,21 @@ func (d *data) namedKeys(p pull) []string {
 	}
 	sort.Strings(out)
 	return dedupe(out)
+}
+
+// unquoted drops the lines of ``` fenced blocks and lines indented 4 or more
+// spaces or by a tab: a trailer shown as an example is not one.
+func unquoted(s string) string {
+	var out []string
+	fenced := false
+	for _, l := range strings.Split(s, "\n") {
+		if strings.HasPrefix(strings.TrimLeft(l, " \t"), "```") {
+			fenced = !fenced
+		} else if !fenced && !strings.HasPrefix(l, "    ") && !strings.HasPrefix(l, "\t") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func dedupe(s []string) []string {

@@ -91,9 +91,14 @@ gh api graphql --paginate -f owner=OWNER -f repo=REPO -F n=N -f query='
       comments(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
         nodes { author { login } body
-          userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { createdAt editedAt } } } } } } }' \
-  --jq '.data.repository.issue.comments.nodes[] | {login: .author.login, body: ((.body // "") | split("\n")[0] | .[0:200]), more: .userContentEdits.pageInfo.hasNextPage, edits: [.userContentEdits.nodes[] | {createdAt, editedAt}]}' | jq -s . > edits/N.json
+          userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { createdAt editedAt editor { login } } } } } } } }' \
+  --jq '.data.repository.issue.comments.nodes[] | {login: .author.login, body: ((.body // "") | split("\n")[0] | .[0:200]), more: .userContentEdits.pageInfo.hasNextPage, edits: [.userContentEdits.nodes[] | {editor: .editor.login, createdAt, editedAt}]}' | jq -s . > edits/N.json
 ```
+
+Only an edit made by a queen counts as the mirror's. Which `pageInfo` `--paginate`
+follows (the comments one or the nested one) is unverified: if it follows the
+nested one, comments past the first 100 are dropped, and line 4 fails closed on
+a missing sticky comment.
 
 A sticky comment with more than 100 edits comes back with `more` true, and line 4
 fails on it: page that comment's edits by hand if you need it to pass.
@@ -105,13 +110,20 @@ messages (capped at 16 KiB per message), and join the two:
 ```sh
 gh api --paginate 'repos/OWNER/REPO/pulls?state=all' \
   --jq '.[] | {number, state, title, user: .user.login, head: .head.ref, created_at, closed_at, merged_at, body: ((.body // "")[0:16384])}' | jq -s . > prs-list.json
+set -o pipefail
 for n in $(jq -r '.[].number' prs-list.json); do
   gh api --paginate "repos/OWNER/REPO/pulls/$n/commits" \
-    --jq '.[] | .commit.message[0:16384]' | jq -s --argjson n "$n" '{number: $n, commits: .}'
-done | jq -s . > prs-commits.json
+    --jq '.[] | .commit.message[0:16384]' | jq -s --argjson n "$n" '{number: $n, commits: .}' || exit 1
+done > prs-commits.jsonl
+jq -s . prs-commits.jsonl > prs-commits.json
 jq --slurpfile c prs-commits.json \
-  '[.[] | . as $p | $p + {commits: ([$c[0][] | select(.number == $p.number) | .commits[]])}]' prs-list.json > prs.json
+  '[.[] | . as $p | $p + {commits: ([$c[0][] | select(.number == $p.number) | .commits] | first)}]' prs-list.json > prs.json
 ```
+
+A failed commit call stops the loop, and a pull request whose list was not
+fetched gets `commits: null`. A row with `commits` missing or null counts as cut,
+so lines 1, 5 and 8 fail on it. `gh` returns at most 250 commits per pull
+request, silently, so a pull request with exactly 250 counts as cut too.
 
 `tasks/` holds the Backlog.md task files copied from a checkout of the default
 branch. `chat/` and `mail/` are each queen's own session and mail exports as
@@ -126,7 +138,8 @@ JSON lines: `call` and `result` lines share an `id`, and `tool` is `claim`,
    starts on day 2 and runs on counts for what remains. Two holds count when
    that remainder is over 30 minutes; two pull requests count at any length.
    A pull request names its task by title, branch, or a `Waggle-Task: KEY` or
-   `Closes #N` line in its body or commit messages. It passes on zero claims;
+   `Closes #N` line in its body or commit messages (not inside a ``` fence or on
+   a line indented 4 spaces or a tab). It passes on zero claims;
    the bar still fails through lines 4 and 5.
 2. `already_claimed` results in the chat export, each naming a holder; at
    least one race, real or `race.json` (its `date` must be a date; only the
@@ -148,7 +161,8 @@ JSON lines: `call` and `result` lines share an `id`, and `tool` is `claim`,
    edit of the sticky comment (first line `<!-- waggle:claim v1 key=KEY -->`,
    written by a queen login) at or after `scoped_at` and within 16 minutes: the
    first edit at or after it is the one judged, so a later renewal or release
-   edit never stands in for an earlier scope. An edit's time is its `editedAt`,
+   edit never stands in for an earlier scope. A renewal edit within 16 minutes
+   of a failed scope write therefore stands in for the scope. An edit's time is its `editedAt`,
    the moment the edit was made, and its `createdAt` when `editedAt` is null.
    Label events are not filtered by actor, and the sticky and window checks
    assume the mirror runs under a queen login: under a bot account line 4 fails

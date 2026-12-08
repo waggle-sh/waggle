@@ -130,7 +130,7 @@ func TestB1(t *testing.T) {
 		})
 	}
 	d := fixture(t)
-	put(t, d, "prs.json", `[{"number":1,"state":"open","title":"DEMO-1 one","user":"queen-a","created_at":"2026-12-13T09:00:00Z"},{"number":2,"state":"open","title":"DEMO-1 two","user":"queen-b","created_at":"2026-12-13T09:10:00Z"}]`)
+	put(t, d, "prs.json", `[{"number":1,"commits":[],"state":"open","title":"DEMO-1 one","user":"queen-a","created_at":"2026-12-13T09:00:00Z"},{"number":2,"commits":[],"state":"open","title":"DEMO-1 two","user":"queen-b","created_at":"2026-12-13T09:10:00Z"}]`)
 	expect(t, d, 1, "fail")
 }
 
@@ -175,7 +175,7 @@ func TestB3Timing(t *testing.T) {
 	setup := func() string {
 		d := fixture(t)
 		put(t, d, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: Done\n---\n")
-		put(t, d, "prs.json", `[{"number":22,"state":"closed","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z","closed_at":"2026-12-13T09:00:00Z","merged_at":"2026-12-13T09:00:00Z"}]`)
+		put(t, d, "prs.json", `[{"number":22,"commits":[],"state":"closed","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z","closed_at":"2026-12-13T09:00:00Z","merged_at":"2026-12-13T09:00:00Z"}]`)
 		put(t, d, "claims/bl-demo-2/a.json", rec("bl-demo-2", "DEMO-2", "queen-a", "2026-12-11T09:00:00Z", "2026-12-11T09:00:00Z", "2026-12-11T11:00:00Z"))
 		return d
 	}
@@ -321,15 +321,15 @@ func TestB8(t *testing.T) {
 	expect(t, e, 8, "fail") // id absent from tasks/
 	f := fixture(t)
 	put(t, f, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: To Do\n---\n")
-	put(t, f, "prs.json", `[{"number":22,"state":"open","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z"}]`)
+	put(t, f, "prs.json", `[{"number":22,"commits":[],"state":"open","title":"DEMO-2 work","user":"queen-a","created_at":"2026-12-12T09:00:00Z"}]`)
 	expect(t, f, 8, "fail") // a queen PR with no claim
 	g := fixture(t)
 	put(t, g, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: To Do\n---\n")
-	put(t, g, "prs.json", `[{"number":22,"state":"open","title":"DEMO-2 work","user":"Queen-A","created_at":"2026-12-12T09:00:00Z"}]`)
+	put(t, g, "prs.json", `[{"number":22,"commits":[],"state":"open","title":"DEMO-2 work","user":"Queen-A","created_at":"2026-12-12T09:00:00Z"}]`)
 	expect(t, g, 8, "fail") // a mixed case login is still a queen
 	h := fixture(t)
 	put(t, h, "tasks/demo-2.md", "---\nid: DEMO-2\nstatus: To Do\n---\n")
-	put(t, h, "prs.json", `[{"number":22,"state":"open","title":"DEMO-2 work","user":"stranger","created_at":"2026-12-12T09:00:00Z"}]`)
+	put(t, h, "prs.json", `[{"number":22,"commits":[],"state":"open","title":"DEMO-2 work","user":"stranger","created_at":"2026-12-12T09:00:00Z"}]`)
 	expect(t, h, 8, "fail") // no PR by a queen, so the check proves nothing
 	ls, _ := measure(t, fixture(t), "--queens", "Queen-A,QUEEN-B")
 	if !strings.HasPrefix(ls[7], "line 8: pass") {
@@ -498,7 +498,7 @@ func TestCaps(t *testing.T) {
 		t.Errorf("skipped file did not fail line 2: %s", ls[1])
 	}
 	e := fixture(t)
-	put(t, e, "prs.json", `[{"number":21,"state":"open","title":"`+strings.Repeat("x", 500)+`","user":"queen-a","created_at":"2026-12-10T09:00:00Z"}]`)
+	put(t, e, "prs.json", `[{"number":21,"commits":[],"state":"open","title":"`+strings.Repeat("x", 500)+`","user":"queen-a","created_at":"2026-12-10T09:00:00Z"}]`)
 	var s data
 	s.dir, s.have, s.skipped, s.bad, s.cut = e, map[string]bool{}, map[string]int{}, map[string]int{}, map[string]int{}
 	s.loadPRs()

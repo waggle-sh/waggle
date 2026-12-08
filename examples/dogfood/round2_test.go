@@ -44,9 +44,9 @@ func sticky(login, key string, more bool, edits ...string) string {
 
 func edit(created, edited string) string {
 	if edited == "" {
-		return fmt.Sprintf(`{"createdAt":%q,"editedAt":null}`, created)
+		return fmt.Sprintf(`{"editor":"queen-a","createdAt":%q,"editedAt":null}`, created)
 	}
-	return fmt.Sprintf(`{"createdAt":%q,"editedAt":%q}`, created, edited)
+	return fmt.Sprintf(`{"editor":"queen-a","createdAt":%q,"editedAt":%q}`, created, edited)
 }
 
 // TestB4ScopeEdits: a scope shows as an edit of the sticky comment within 16
@@ -62,6 +62,7 @@ func TestB4ScopeEdits(t *testing.T) {
 		"editedAt wins over createdAt": {sticky("queen-a", "bl-demo-1", false, later, edit("2026-12-10T10:00:00Z", "2026-12-10T09:12:00Z")), "pass"},
 		"stranger edits":               {sticky("stranger", "bl-demo-1", false, later, edit("2026-12-10T09:12:00Z", "")), "fail"},
 		"other key":                    {sticky("queen-a", "bl-demo-9", false, later, edit("2026-12-10T09:12:00Z", "")), "fail"},
+		"human edits":                  {sticky("queen-a", "bl-demo-1", false, later, strings.Replace(edit("2026-12-10T09:12:00Z", ""), "queen-a", "stranger", 1)), "fail"},
 		"history cut short":            {sticky("queen-a", "bl-demo-1", true, later, edit("2026-12-10T09:12:00Z", "")), "fail"},
 		"edit without a time":          {sticky("queen-a", "bl-demo-1", false, later, `{"createdAt":null,"editedAt":null}`), "fail"},
 	} {
@@ -128,7 +129,7 @@ func TestB1Clip(t *testing.T) {
 	put(t, e, "claims/bl-demo-9/a.json", rec("bl-demo-9", "DEMO-9", "queen-a", "2026-12-10T20:00:00Z", "2026-12-10T20:00:00Z", "2026-12-11T04:00:00Z"))
 	expect(t, e, 1, "fail") // 4 hours left
 	f := fixture(t)
-	put(t, f, "prs.json", `[{"number":1,"state":"closed","title":"DEMO-1 one","user":"queen-a","created_at":"2026-12-13T09:00:00Z","closed_at":"2026-12-13T09:10:00Z"},{"number":2,"state":"closed","title":"DEMO-1 two","user":"queen-b","created_at":"2026-12-13T09:05:00Z","closed_at":"2026-12-13T09:15:00Z"}]`)
+	put(t, f, "prs.json", `[{"number":1,"commits":[],"state":"closed","title":"DEMO-1 one","user":"queen-a","created_at":"2026-12-13T09:00:00Z","closed_at":"2026-12-13T09:10:00Z"},{"number":2,"commits":[],"state":"closed","title":"DEMO-1 two","user":"queen-b","created_at":"2026-12-13T09:05:00Z","closed_at":"2026-12-13T09:15:00Z"}]`)
 	expect(t, f, 1, "fail") // pull requests count at any length
 }
 
@@ -163,6 +164,50 @@ func TestTrailers(t *testing.T) {
 	}
 }
 
+// TestTrailerCode: a trailer in a fence or an indented block excuses nothing on
+// line 3, and a plain one still does.
+func TestTrailerCode(t *testing.T) {
+	for name, c := range map[string]struct{ body, commit, want string }{
+		"fenced body":     {"Docs.\n\n```\nWaggle-Task: bl-demo-1\n```\n", "", "fail"},
+		"fenced closes":   {"```sh\nWaggle-Task: bl-demo-1\n```", "", "fail"},
+		"indented body":   {"Docs.\n\n    Waggle-Task: bl-demo-1\n", "", "fail"},
+		"tabbed body":     {"Docs.\n\n\tWaggle-Task: bl-demo-1\n", "", "fail"},
+		"fenced commit":   {"", "Docs\n\n```\nWaggle-Task: bl-demo-1\n```", "fail"},
+		"indented commit": {"", "Docs\n\n    Waggle-Task: bl-demo-1", "fail"},
+		"plain body":      {"Docs.\n\nWaggle-Task: bl-demo-1\n", "", "pass"},
+		"after a fence":   {"```\nx\n```\nWaggle-Task: bl-demo-1", "", "pass"},
+		"plain commit":    {"", "Docs\n\nWaggle-Task: bl-demo-1", "pass"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := fixture(t)
+			put(t, d, "prs.json", prs(c.body, c.commit))
+			appendTo(t, d, "claim-log.jsonl", strings.Repeat(`{"v":1,"key":"bl-demo-1","holder":"queen-a","reason":"expired","at":"2026-12-12T10:00:00Z"}`+"\n", 4))
+			expect(t, d, 3, c.want)
+		})
+	}
+}
+
+// TestCommitsFetched: a PR row with no commits list, or null, or 250 commits,
+// may hide a trailer, so the lines that need PRs fail.
+func TestCommitsFetched(t *testing.T) {
+	row := func(commits string) string {
+		return `[{"number":31,"state":"closed","title":"DEMO-1 Fix","user":"queen-a","created_at":"2026-12-10T09:20:00Z","closed_at":"2026-12-10T10:00:00Z","merged_at":"2026-12-10T10:00:00Z"` + commits + `}]`
+	}
+	for name, c := range map[string]struct{ json, want string }{
+		"missing": {row(""), "fail"},
+		"null":    {row(`,"commits":null`), "fail"},
+		"empty":   {row(`,"commits":[]`), "pass"},
+		"249":     {row(`,"commits":[` + strings.TrimSuffix(strings.Repeat(`"c",`, 249), ",") + `]`), "pass"},
+		"250":     {row(`,"commits":[` + strings.TrimSuffix(strings.Repeat(`"c",`, 250), ",") + `]`), "fail"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := fixture(t)
+			put(t, d, "prs.json", c.json)
+			expect(t, d, 5, c.want)
+		})
+	}
+}
+
 // TestPRsFile: one JSON array; two arrays back to back are refused, and
 // prs.json may be larger than 64 KiB.
 func TestPRsFile(t *testing.T) {
@@ -171,7 +216,7 @@ func TestPRsFile(t *testing.T) {
 	put(t, d, "prs.json", string(b)+string(b))
 	expect(t, d, 5, "fail")
 	e := fixture(t)
-	pad := strings.Repeat(`{"number":%d,"state":"open","title":"pad","user":"z","created_at":"2026-12-10T09:20:00Z"},`, 1)
+	pad := strings.Repeat(`{"number":%d,"commits":[],"state":"open","title":"pad","user":"z","created_at":"2026-12-10T09:20:00Z"},`, 1)
 	var sb strings.Builder
 	sb.WriteString("[")
 	for n := 100; sb.Len() < 200<<10; n++ {
@@ -252,7 +297,7 @@ func TestNits(t *testing.T) {
 	}
 	h := fixture(t)
 	b, _ := os.ReadFile(filepath.Join(h, "prs.json"))
-	put(t, h, "prs.json", strings.TrimSuffix(strings.TrimSpace(string(b)), "]")+`,{"number":31,"state":"open","title":"DEMO-9 work","created_at":"2026-12-12T09:00:00Z"}]`)
+	put(t, h, "prs.json", strings.TrimSuffix(strings.TrimSpace(string(b)), "]")+`,{"number":31,"commits":[],"state":"open","title":"DEMO-9 work","created_at":"2026-12-12T09:00:00Z"}]`)
 	put(t, h, "tasks/demo-9.md", "---\nid: DEMO-9\nstatus: To Do\n---\n")
 	var so, se strings.Builder
 	run(append(append([]string{}, args[:len(args)-2]...), "--queens", "queen-a,,", "--data", h), &so, &se)
