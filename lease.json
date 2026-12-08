@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "ticket_id": "T-160",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "cmd/waggle"
+  ],
+  "claimed_at": "2026-12-08T20:20:19Z",
+  "expires_at": "2026-12-09T20:20:19Z",
+  "branches": [
+    "t-160"
+  ]
+}
