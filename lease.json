@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "ticket_id": "T-163",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "cmd/waggle",
+    "docs/gate.md"
+  ],
+  "claimed_at": "2026-12-09T04:20:20Z",
+  "expires_at": "2026-12-10T04:20:20Z",
+  "branches": [
+    "t-163"
+  ]
+}
