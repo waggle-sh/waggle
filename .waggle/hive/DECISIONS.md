@@ -8349,3 +8349,22 @@
 **Keeper choice:** Option 1, confirmed by the Head Keeper on 2026-12-08 (relayed in writing by the orchestrator, Orca item 171, event e7800), in the words "Yes, all three". PR #440 merges with the script as built.
 
 **Rationale:** The calls were made in review of PR #440 and checked by its guard chain (two guards at 2817a16, confirming rounds through b36268d) and the paulternate cross-review at b36268d. The stop crossing came from four fix rounds on the same scope. Thresholds are unchanged from T-124 section 9.
+
+## D-431: T-163: a records-only batch merges with no Keeper line
+
+- **Date:** 2026-12-09
+- **Kind:** scope
+- **Tickets:** T-163
+- **Supersedes:** none
+
+**Question:** Should Waggle change so clean records-only PRs merge with no bypass and no line from the Head Keeper?
+
+**Options considered:**
+1. Yes: build it. A batch that only adds files under .waggle/hive/ (media, review notes) with scan exit 0 passes the gate's lease and Keeper checks with no Keeper line; anything that modifies or deletes a task, config or control file still needs the line
+2. No: keep the Keeper line or an admin merge for every records batch
+
+**Hive recommendation:** Yes: build it
+
+**Keeper choice:** Option 1, approved by the Head Keeper on 2026-12-08 at 7:12 PM PST (relayed in writing by the orchestrator, Orca item 171, event e7945), in the words "Yes, build it", to the question "Build the Waggle change so clean records-only PRs merge with no bypass and no line from you?". It ships in the next Waggle release, and both T-138 queens and Expo move to it.
+
+**Rationale:** Hive paths cannot be leased, so every records batch failed the lease check and merged with --admin (PRs 445, 448, 451) or waited for a Keeper line. Added media and review files carry no instructions the hive acts on, and the queen's scan-hive.sh privacy and dash scan still runs before the PR opens. Every modification or deletion of a task, config or control file keeps needing the Keeper line.
