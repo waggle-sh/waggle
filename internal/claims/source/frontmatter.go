@@ -81,6 +81,7 @@ func fmErr(line int, rule string) (FrontMatter, error) {
 // invalid UTF-8) returns a zero FrontMatter and an error. A refused value
 // (anchor, alias, tag, block scalar, flow map, nesting, an over-long list)
 // returns the other keys, with those values refused, and the first such error.
+// A block scalar's indented lines are skipped with it (T-162).
 func ParseFrontMatter(data []byte) (FrontMatter, error) { return parseFrontMatter(data, nil) }
 
 // parseFrontMatter is ParseFrontMatter with an optional loop step counter.
@@ -161,6 +162,21 @@ func parseFrontMatter(data []byte, st *steps) (FrontMatter, error) {
 				v.scalar = s
 				if r != "" {
 					v.rule = refuse(no, r)
+				}
+				// A block scalar (| or >) owns the indented and blank lines
+				// under it. Its value stays refused, but those lines are
+				// skipped here, so they are not read as a structural error
+				// and the file's other keys stay usable. Backlog.md writes
+				// any long title this way (title: >- and folded lines).
+				if r == "block-scalar" {
+					j := i + 1
+					for ; j < len(lines); j++ {
+						st.tick()
+						if n := lines[j]; n != "" && n[0] != ' ' {
+							break
+						}
+					}
+					i = j - 1
 				}
 			}
 		}
