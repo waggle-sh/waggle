@@ -227,11 +227,6 @@ func importTarget(root, rt string) (rel, body string) {
 	return rel, "Read " + layout.WaggleMD + " before working in this repo.\n"
 }
 
-// InitRepo scaffolds the single-folder footprint into opts.TargetDir: the
-// .waggle/control/ and .waggle/hive/ trees, the gate workflow, one marked block
-// in .gitignore and in CLAUDE.md or AGENTS.md, and the runtime shims. Project
-// files are edited only between Waggle markers. Marker problems and a legacy
-// layout are detected before anything is written.
 // gateMode returns the gate.mode to seed: guard unless the caller chose one
 // (D-382: every new install starts in guard; open is opt-in).
 func gateMode(m string) (string, error) {
@@ -244,6 +239,11 @@ func gateMode(m string) (string, error) {
 	return "", fmt.Errorf("invalid --mode=%q (must be 'guard', 'open' or 'hold')", m)
 }
 
+// InitRepo scaffolds the single-folder footprint into opts.TargetDir: the
+// .waggle/control/ and .waggle/hive/ trees, the gate workflow, one marked block
+// in .gitignore and in CLAUDE.md or AGENTS.md, and the runtime shims. Project
+// files are edited only between Waggle markers. Marker problems and a legacy
+// layout are detected before anything is written.
 func InitRepo(opts InitOptions) error {
 	mode, err := gateMode(opts.GateMode)
 	if err != nil {

@@ -29,11 +29,19 @@ var (
 	initInteractive func() bool
 )
 
-// stdinIsTerminal reports whether stdin is a character device, so init never
-// waits on a pipe, a file or CI.
-func stdinIsTerminal() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+// stdinIsTerminal reports whether stdin is a terminal, so init never waits on
+// a pipe, a file or CI.
+func stdinIsTerminal() bool { return isTerminal(os.Stdin) }
+
+// isTerminal reports whether f is a character device other than the null
+// device, which CI often gives as stdin.
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(fi, null)
 }
 
 // soloQuestion is asked when --mode is not given and stdin is a terminal.

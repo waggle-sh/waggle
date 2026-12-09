@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/waggle-sh/waggle/internal/config"
@@ -50,4 +51,34 @@ func TestSeededMode(t *testing.T) {
 	if seededMode("") != config.GateModeGuard || seededMode("open") != "open" {
 		t.Fatal("seededMode")
 	}
+}
+
+// waggle upgrade never rewrites a seeded gate.mode, and a full hive whose
+// config has no gate: block gets the existing missing-key note.
+func TestUpgradeKeepsGateMode(t *testing.T) {
+	dir := hive(t, "none", fixedBuild, nil)
+	cfg := get(t, dir, layout.Config)
+	open := strings.Replace(cfg, "  mode: guard\n", "  mode: open\n", 1)
+	if open == cfg {
+		t.Fatal("seeded config has no mode: guard line")
+	}
+	put(t, dir, layout.Config, open)
+	commitAll(t, dir, "open mode")
+	o, _ := upgradeOpts(dir, "none", fixedBuild, false)
+	out := upgrade(t, o)
+	if got := get(t, dir, layout.Config); got != open || strings.Contains(out, "[note]") {
+		t.Errorf("config changed or noted:\n%s\n%s", got, out)
+	}
+
+	dir = hive(t, "none", fixedBuild, nil)
+	cfg = get(t, dir, layout.Config)
+	i := strings.Index(cfg, "\ngate:\n")
+	if i < 0 {
+		t.Fatal("seeded config has no gate: block")
+	}
+	put(t, dir, layout.Config, cfg[:i+1])
+	commitAll(t, dir, "drop gate")
+	o, _ = upgradeOpts(dir, "none", fixedBuild, false)
+	out = upgrade(t, o)
+	wantLines(t, out, `[note]    `+layout.Config+` lacks top-level key "gate"`)
 }

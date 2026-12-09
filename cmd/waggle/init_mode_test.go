@@ -153,3 +153,29 @@ func TestInitRerunKeepsMode(t *testing.T) {
 		t.Errorf("gate.mode %q after re-runs, want open", got)
 	}
 }
+
+// The null device, a regular file and a pipe are not terminals, so init
+// never asks there.
+func TestIsTerminal(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	file, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	for name, f := range map[string]*os.File{"null device": null, "regular file": file, "pipe": r} {
+		if isTerminal(f) {
+			t.Errorf("%s counts as a terminal", name)
+		}
+	}
+}
