@@ -29,6 +29,12 @@ func stampedBuild(t *testing.T) {
 
 func runInitT(t *testing.T, dir string, args ...string) (int, string, string) {
 	t.Helper()
+	// A test never reads the real stdin: with no stand-in set, init sees no
+	// terminal and does not ask the solo question.
+	if initInteractive == nil {
+		initInteractive = func() bool { return false }
+		defer func() { initInteractive = nil }()
+	}
 	var out, errb bytes.Buffer
 	code := runInit(args, dir, &out, &errb)
 	return code, out.String(), errb.String()
@@ -47,6 +53,8 @@ func TestInitArgs(t *testing.T) {
 		{"delivery", []string{"--delivery", "x"}, "(must be 'installed' or 'hosted')"},
 		{"forge", []string{"--forge", "gitlab"}, "(must be 'github' or 'none')"},
 		{"comb mode", []string{"--comb-mode", "x"}, "(must be 'direct' or 'relay')"},
+		{"mode", []string{"--mode", "watch"}, "(must be 'guard', 'open' or 'hold')"},
+		{"mode with gate-only", []string{"--gate-only", "--mode", "Open"}, "(must be 'guard', 'open' or 'hold')"},
 		{"profile with gate-only", []string{"--gate-only", "--profile", "web"}, "(only 'cli' is supported"},
 	}
 	for _, tc := range tests {

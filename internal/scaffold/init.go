@@ -39,6 +39,7 @@ type InitOptions struct {
 	Runtime   string // Keeper's local runtime preference (default: "claude-code")
 	Force     bool   // rewrite managed files; seeded files are never overwritten
 	GateOnly  bool   // write only the gate workflow, a small config and DECISIONS.md
+	GateMode  string // gate.mode to seed: "guard", "open" or "hold"; empty means guard (D-382, T-080)
 
 	// BuildInfo supplies the build stamp used for waggle.pin. Nil means debug.ReadBuildInfo.
 	BuildInfo func() (*debug.BuildInfo, bool)
@@ -226,12 +227,29 @@ func importTarget(root, rt string) (rel, body string) {
 	return rel, "Read " + layout.WaggleMD + " before working in this repo.\n"
 }
 
+// gateMode returns the gate.mode to seed: guard unless the caller chose one
+// (D-382: every new install starts in guard; open is opt-in).
+func gateMode(m string) (string, error) {
+	switch m {
+	case "":
+		return config.GateModeGuard, nil
+	case config.GateModeGuard, config.GateModeOpen, config.GateModeHold:
+		return m, nil
+	}
+	return "", fmt.Errorf("invalid --mode=%q (must be 'guard', 'open' or 'hold')", m)
+}
+
 // InitRepo scaffolds the single-folder footprint into opts.TargetDir: the
 // .waggle/control/ and .waggle/hive/ trees, the gate workflow, one marked block
 // in .gitignore and in CLAUDE.md or AGENTS.md, and the runtime shims. Project
 // files are edited only between Waggle markers. Marker problems and a legacy
 // layout are detected before anything is written.
 func InitRepo(opts InitOptions) error {
+	mode, err := gateMode(opts.GateMode)
+	if err != nil {
+		return err
+	}
+	opts.GateMode = mode
 	if opts.GateOnly {
 		return initGateOnly(opts)
 	}
@@ -311,6 +329,7 @@ func InitRepo(opts InitOptions) error {
 		"{{RUNTIME}}", opts.Runtime,
 		"{{PIN}}", pin,
 		"{{GATE_REF}}", ref,
+		"{{GATE_MODE}}", opts.GateMode,
 	}
 
 	for _, f := range files {
@@ -430,7 +449,7 @@ func initGateOnly(opts InitOptions) error {
 	if !refOK {
 		return fmt.Errorf("%s; nothing was written", noRefReason)
 	}
-	values := []string{"{{PIN}}", pin, "{{GATE_REF}}", ref}
+	values := []string{"{{PIN}}", pin, "{{GATE_REF}}", ref, "{{GATE_MODE}}", opts.GateMode}
 	tfs := templates(opts.Templates)
 	for _, f := range gateOnlyFiles {
 		if err := renderFile(out, root, tfs, f, values, opts.Force && f.dst == layout.GateWorkflow); err != nil {

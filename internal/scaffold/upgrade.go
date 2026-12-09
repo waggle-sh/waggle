@@ -471,6 +471,7 @@ func planUpgrade(opts UpgradeOptions, g gitRunner, root, oldPin, newPin, ref str
 		"{{COMB_MODE}}", scalar(cfgLines, "forge", "comb_mode"),
 		"{{RUNTIME}}", opts.Runtime,
 		"{{PIN}}", newPin,
+		"{{GATE_MODE}}", seededMode(scalar(cfgLines, "gate", "mode")),
 	}
 	ships := map[string]bool{}
 	var configTmpl, rosterWant string
@@ -782,4 +783,13 @@ func decisionText(oldPin, newPin string, gateOnly, forPR bool) (string, error) {
 		return "", err
 	}
 	return "--- waggle decide input (save as upgrade-decision.json) ---\n" + string(b) + "\n--- end ---\n" + runLine + "\n", nil
+}
+
+// seededMode is the hive's gate.mode for rendering a template, guard when the
+// config has none (T-080). Upgrade never writes it into a seeded config.
+func seededMode(m string) string {
+	if m == "" {
+		return config.GateModeGuard
+	}
+	return m
 }

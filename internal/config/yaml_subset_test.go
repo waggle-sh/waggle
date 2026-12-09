@@ -137,7 +137,7 @@ func TestParserAccepts(t *testing.T) {
 func FuzzParse(f *testing.F) {
 	if raw, err := os.ReadFile(templatePath); err == nil {
 		r := strings.NewReplacer("{{PIN}}", "unpinned", "{{PROFILE}}", "cli", "{{DELIVERY}}", "installed",
-			"{{FORGE}}", "github", "{{COMB_MODE}}", "direct", "{{RUNTIME}}", "claude-code")
+			"{{FORGE}}", "github", "{{COMB_MODE}}", "direct", "{{RUNTIME}}", "claude-code", "{{GATE_MODE}}", "guard")
 		f.Add([]byte(r.Replace(string(raw))))
 	}
 	if raw, err := os.ReadFile("../../.waggle/control/config.yaml"); err == nil {
