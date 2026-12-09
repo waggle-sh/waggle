@@ -6,16 +6,16 @@
   "co_keepers": [],
   "role": "builder",
   "gate": "full",
-  "claimed_at": "2026-12-09T02:54:37Z",
+  "claimed_at": "2026-12-09T06:25:58Z",
   "branches": [
-    "t-080"
+    "t-080b"
   ],
-  "base_sha": "b285fc4f531ca00bcb1c12cf353ae7c2449ef798",
-  "merged_sha": "fd9c4f14ff4c510b9f1ab8aca835d6247ef51349",
-  "merged_at": "2026-12-09T04:20:11Z",
-  "pr_number": 453,
+  "base_sha": "fd9c4f14ff4c510b9f1ab8aca835d6247ef51349",
+  "merged_sha": "6a3bee031e0c7a9247db7b53f52d2b1c900c3796",
+  "merged_at": "2026-12-09T06:36:42Z",
+  "pr_number": 455,
   "pr_author": "paulternate",
-  "head_branch": "t-080",
+  "head_branch": "t-080b",
   "approvers": [
     "paulternate19"
   ],
