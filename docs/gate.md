@@ -10,7 +10,7 @@ Plain terms used here:
 - A **lease** is the list of directories a task's commits may change.
 - A **protected path** is a path whose change fails the gate's check, unless the Head Keeper's signature on the PR head commit passes it, an admin bypasses the check or, for paths your repo lists, a listed approver's approval and a re-run pass it (section 6). L11 is the limit on this.
 - An **approver** is a GitHub login listed in `gate.approvers`.
-- The **Head Keeper** is the first login in `gate.approvers` of the base config. Only the Head Keeper's approval passes a change under `.waggle/hive/` (section 6).
+- The **Head Keeper** is the first login in `gate.approvers` of the base config. Only the Head Keeper's approval passes a change under `.waggle/hive/`, apart from a records-only batch that only adds files under `.waggle/hive/media/` or `.waggle/hive/reviews/` (section 6).
 - A **required check** is a status that GitHub requires before a PR can merge. Here it is `verify-leases-and-tiers`.
 - A **risk tier** is how much review a path needs: Tier 0 and 1 for small work, Tier 2 for steering files and logic, Tier 3 for control paths.
 - A **light** or **full** claim is the gate level recorded in the claim. Its only effect on the gate is that a Tier 2 path fails under a `light` claim (`internal/comb/changecheck.go:97-100`). Separately, `waggle claim` refuses a `light` claim on a Tier 2 directory (`internal/comb/backend.go:468-474`); that is a refusal when the claim is written, not a gate check.
@@ -80,6 +80,8 @@ The rest of the gate still applies to a hive change:
 - the decisions check (section 8) runs on its own, and no approval clears it;
 - a push after the approval moves the head, so the approval or comment no longer counts;
 - the Tier 3 control paths of section 5 still fail.
+
+**Records-only batch (T-163, D-431).** A PR whose every change, in every commit, adds a regular non-executable file (mode `100644`) under the exact-case `.waggle/hive/media/` or `.waggle/hive/reviews/` passes with no claim and no Head Keeper line. Its ticket needs no claim, and a live claim's directories, gate level and branch list are not checked against those files. The output carries the warning `records-only batch: every change adds a file under .waggle/hive/media/ or .waggle/hive/reviews/, so no claim and no Head Keeper line are needed (T-163)`. An update from the base branch is read from its base side, as everywhere else. Each commit must still bind a ticket (section 3), and the decisions check still runs. Any other change in the PR makes it an ordinary PR, checked as above: a modified, deleted or renamed hive file (a record too), a task file, a `DECISIONS.md` append, a symlink, an executable, a case variant of the folder, a folder listed in `gate.protected_paths`, or any file outside the two folders. The gate does not scan the files' contents. Keep the queen's `scan-hive.sh` privacy and dash scan, exit 0, before the PR opens (`cmd/waggle/gate_records.go`; tests `TestRecordsOnlyBatch`, `TestRecordAdd`).
 
 With no `gate.approvers` there is no Head Keeper, and every hive change fails as before (test `TestHeadKeeperInertWithoutApprovers`). A PR cannot change who the Head Keeper is, because the config is read from base.
 
