@@ -7,10 +7,11 @@
   "directories": [
     "examples/dogfood"
   ],
-  "claimed_at": "2026-12-08T19:46:19Z",
-  "expires_at": "2026-12-09T19:46:19Z",
+  "claimed_at": "2026-12-09T02:02:05Z",
+  "expires_at": "2026-12-10T02:02:05Z",
   "branches": [
     "t-138",
-    "records-merge-order"
+    "records-merge-order",
+    "records-t138-day0-restart"
   ]
 }
