@@ -274,8 +274,10 @@ func TestHeadKeeperWaivesMissingClaim(t *testing.T) {
 			not:  []string{missing, "file=docs/a.md"}},
 		{name: "W5 approval at an older head", login: "alice", stale: true, code: 1,
 			want: []string{missing, noApproval}, not: []string{waived}},
-		{name: "W6 reviews file", file: ".waggle/hive/reviews/T-009-x.md", login: "alice", code: 1,
-			want: []string{missing}, not: []string{waived}},
+		// T-163: adding a reviews file alone is a records-only batch, which
+		// needs no claim; the Head Keeper's waiver is not what passes it.
+		{name: "W6 reviews file", file: ".waggle/hive/reviews/T-009-x.md", login: "alice", code: 0,
+			want: []string{recordsNote}, not: []string{missing, waived}},
 		{name: "W6 TASKS case variant", file: ".waggle/hive/TASKS/T-009.md", login: "alice", code: 1,
 			want: []string{missing}, not: []string{waived}},
 		{name: "W6 symlink under tasks", mode: "120000", login: "alice", code: 1,

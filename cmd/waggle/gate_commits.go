@@ -130,6 +130,11 @@ type commitScan struct {
 	noClaim []string
 	notTask map[string]bool
 
+	// records is set when every change of the PR adds a file under a record
+	// folder (T-163): lease and Keeper findings on those files are dropped, a
+	// missing claim is waived and claim branches are not checked.
+	records bool
+
 	// signed reports, once per scan, whether the Head Keeper signed the head
 	// commit (T-071); nil means never. A signed head drops tier3 and
 	// outside_lease findings on every Tier 3 path.
@@ -241,6 +246,12 @@ func (s *commitScan) scan(mb, head string) error {
 	if len(cs) > maxGateCommits {
 		return errTooLarge
 	}
+	if s.records, err = s.recordsOnly(cs); err != nil {
+		return err
+	}
+	if s.records {
+		s.rep.warn(checkLeases, recordsNote)
+	}
 	for _, c := range cs {
 		diffFrom := c
 		if len(c.parents) > 1 {
@@ -276,6 +287,11 @@ func (s *commitScan) scan(mb, head string) error {
 			return err
 		}
 		for _, v := range comb.CheckChangesPolicy(cl.lease, changes, s.policy) {
+			// A record add needs no claim, so a claim's directories and gate
+			// level say nothing about it (T-163).
+			if s.records && recordPath(v.Path) && (v.Rule == comb.RuleTier3 || v.Rule == comb.RuleOutsideLease || v.Rule == comb.RuleTier2Light) {
+				continue
+			}
 			if s.keeper != nil && s.keeper(v.Path) && (v.Rule == comb.RuleTier3 || v.Rule == comb.RuleOutsideLease) {
 				s.keeperHit = true
 				if s.keeperFilter {
@@ -410,6 +426,9 @@ func (s *commitScan) claimFor(id string) (claimLookup, error) {
 	l, err := s.comb.ReadClaim(s.g.ctx, id)
 	switch {
 	case errors.Is(err, comb.ErrNotFound):
+		if s.records {
+			break
+		}
 		if s.keeperFilter {
 			s.noClaim = append(s.noClaim, id)
 		} else {
@@ -435,6 +454,9 @@ func (s *commitScan) claimFor(id string) (claimLookup, error) {
 // (T-039 section 2.4). The finding has no path, so no approval clears it, and
 // it never echoes the head name, a repository or a claim entry.
 func (s *commitScan) checkHead(id string, l comb.Lease) {
+	if s.records {
+		return
+	}
 	h := s.head
 	if h.name == "" {
 		switch {
