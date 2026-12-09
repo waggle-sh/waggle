@@ -31,6 +31,7 @@ func renderTemplate(t *testing.T, combMode string) []byte {
 		"{{FORGE}}", "github",
 		"{{COMB_MODE}}", combMode,
 		"{{RUNTIME}}", "claude-code",
+		"{{GATE_MODE}}", "guard",
 	)
 	out := r.Replace(string(raw))
 	if strings.Contains(out, "{{") {
@@ -57,7 +58,8 @@ func TestRealTemplate(t *testing.T) {
 			}
 			if c.Version != 1 || c.Forge.Provider != "github" || c.Forge.CombMode != mode ||
 				c.Forge.Remote != "" || c.Forge.MergeStrategy != "up_to_date" ||
-				c.Leases.DefaultTTLMinutes != 120 || c.Leases.MaxDirectoriesPerClaim != 5 {
+				c.Leases.DefaultTTLMinutes != 120 || c.Leases.MaxDirectoriesPerClaim != 5 ||
+				c.Gate.Mode != GateModeGuard {
 				t.Fatalf("unexpected config %+v", *c)
 			}
 			opts, err := c.CombOptions("/repo")

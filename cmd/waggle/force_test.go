@@ -22,7 +22,12 @@ func forceRepo(t *testing.T, approvers string) string {
 	repo := dispatchRepo(t)
 	p := filepath.Join(repo, ".waggle/control/config.yaml")
 	cfg, _ := os.ReadFile(p)
-	if err := os.WriteFile(p, append(cfg, []byte("gate:\n  approvers: "+approvers+"\n")...), 0o644); err != nil {
+	// The seeded config has a gate: block (T-080); approvers go inside it.
+	if !bytes.Contains(cfg, []byte("\ngate:\n")) {
+		t.Fatal("seeded config has no gate: block")
+	}
+	cfg = bytes.Replace(cfg, []byte("\ngate:\n"), []byte("\ngate:\n  approvers: "+approvers+"\n"), 1)
+	if err := os.WriteFile(p, cfg, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	git(t, repo, "commit", "-q", "-am", "approvers")

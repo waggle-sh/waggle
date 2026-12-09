@@ -53,3 +53,7 @@ cell:
 leases:
   default_ttl_minutes: 120
   max_directories_per_claim: 5
+
+gate:
+  # "guard": a lease, tier or decision finding fails the check. "open": findings are reported as warnings and the check passes, for a solo repo. "hold": fails like guard, for a repo that cannot require a check. Raising it later is a Tier 3 change.
+  mode: {{GATE_MODE}}

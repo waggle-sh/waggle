@@ -264,8 +264,11 @@ func TestUpgradeSeededFilesKeepTheirBytes(t *testing.T) {
 func TestUpgradeNotesMissingConfigKeys(t *testing.T) {
 	dir := hive(t, "none", fixedBuild, nil)
 	cfg := get(t, dir, layout.Config)
-	i := strings.Index(cfg, "\nleases:")
-	put(t, dir, layout.Config, cfg[:i+1])
+	i, j := strings.Index(cfg, "\nleases:"), strings.Index(cfg, "\ngate:")
+	if i < 0 || j < i {
+		t.Fatal("seeded config lacks leases: before gate:")
+	}
+	put(t, dir, layout.Config, cfg[:i+1]+cfg[j+1:])
 	commitAll(t, dir, "drop leases")
 	o, _ := upgradeOpts(dir, "none", fixedBuild, false)
 	out := upgrade(t, o)

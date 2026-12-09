@@ -41,11 +41,20 @@ func (f *fakeClaims) ReadClaim(context.Context, string) (comb.Lease, error) {
 
 func (f *fakeClaims) AcquireLease(context.Context, comb.Lease) error { f.acquired++; return nil }
 
+// inGate adds line to the gate: block the seeded config carries (T-080).
+func inGate(t *testing.T, cfg, line string) string {
+	t.Helper()
+	if !strings.Contains(cfg, "\ngate:\n") {
+		t.Fatal("seeded config has no gate: block")
+	}
+	return strings.Replace(cfg, "\ngate:\n", "\ngate:\n"+line+"\n", 1)
+}
+
 // commitGate lists entries as gate.protected_paths in the working tree config
 // and commits it.
 func commitGate(f *fixture, entries string, commit bool) {
 	cfg, _ := os.ReadFile(filepath.Join(f.real, ".waggle/control/config.yaml"))
-	write(f.t, f.real, ".waggle/control/config.yaml", string(cfg)+"\ngate:\n  protected_paths: \""+entries+"\"\n")
+	write(f.t, f.real, ".waggle/control/config.yaml", inGate(f.t, string(cfg), "  protected_paths: \""+entries+"\""))
 	if commit {
 		f.git("commit", "-q", "-a", "-m", "gate")
 	}
@@ -420,7 +429,7 @@ func TestReleaseTaskConcurrentUpdate(t *testing.T) {
 // AC12 helpers: a root commit whose config lists docs as protected.
 func evilCommit(f *fixture) string {
 	cfg, _ := os.ReadFile(filepath.Join(f.real, ".waggle/control/config.yaml"))
-	blob := shIn(f.t, f.real, string(cfg)+"\ngate:\n  protected_paths: \"docs\"\n", "hash-object", "-w", "--stdin")
+	blob := shIn(f.t, f.real, inGate(f.t, string(cfg), "  protected_paths: \"docs\""), "hash-object", "-w", "--stdin")
 	control := shIn(f.t, f.real, "100644 blob "+blob+"\tconfig.yaml\n", "mktree")
 	waggle := shIn(f.t, f.real, "040000 tree "+control+"\tcontrol\n", "mktree")
 	root := shIn(f.t, f.real, "040000 tree "+waggle+"\t.waggle\n", "mktree")
