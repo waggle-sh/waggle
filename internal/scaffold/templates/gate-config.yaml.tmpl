@@ -11,6 +11,8 @@ forge:
   remote: origin # claims are pushed to this remote and the gate fetches them from it
 
 gate:
+  # "guard": a lease, tier or decision finding fails the check. "open": findings are reported as warnings and the check passes, for a solo repo. "hold": fails like guard, for a repo that cannot require a check. Raising it later is a Tier 3 change.
+  mode: {{GATE_MODE}}
   # Comma separated repo-relative paths that change only with a listed approver's approval or an admin bypass.
   protected_paths: ""
   # Comma separated GitHub logins, without @, who may approve changes to protected paths.

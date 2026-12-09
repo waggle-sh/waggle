@@ -3,12 +3,17 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 
+	"github.com/waggle-sh/waggle/internal/config"
 	"github.com/waggle-sh/waggle/internal/layout"
 	"github.com/waggle-sh/waggle/internal/scaffold"
 )
@@ -17,9 +22,54 @@ import (
 // binary's build info; tests set it to stand in for a stamped build.
 var initBuildInfo func() (*debug.BuildInfo, bool)
 
+// initStdin and initInteractive feed the solo question (T-080). Nil means
+// os.Stdin and a check that stdin is a terminal; tests set both.
+var (
+	initStdin       io.Reader
+	initInteractive func() bool
+)
+
+// stdinIsTerminal reports whether stdin is a character device, so init never
+// waits on a pipe, a file or CI.
+func stdinIsTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// soloQuestion is asked when --mode is not given and stdin is a terminal.
+const soloQuestion = `Gate mode. Open reports lease, tier and decision findings as warnings and lets the merge go ahead; guard fails the check on them.
+Is this a solo repo, where you are the only one who merges? Yes writes gate.mode: open, no keeps guard. [y/N] `
+
+// askGateMode returns the --mode value, or asks the solo question on a
+// terminal. Anything but y or yes, an empty line or no terminal keeps guard
+// (D-382: open is an explicit opt-in).
+func askGateMode(flagMode string, stdout io.Writer) string {
+	if flagMode != "" {
+		return flagMode
+	}
+	interactive := initInteractive
+	if interactive == nil {
+		interactive = stdinIsTerminal
+	}
+	if !interactive() {
+		return config.GateModeGuard
+	}
+	in := initStdin
+	if in == nil {
+		in = os.Stdin
+	}
+	fmt.Fprint(stdout, soloQuestion)
+	line, _ := bufio.NewReader(io.LimitReader(in, 256)).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return config.GateModeOpen
+	}
+	return config.GateModeGuard
+}
+
 // checkInitChoices rejects an invalid --profile, --delivery, --forge or
-// --comb-mode before anything is written. The wording is the scaffold's.
-func checkInitChoices(profile, delivery, forge, combMode string) error {
+// --comb-mode or --mode before anything is written. The wording is the scaffold's.
+func checkInitChoices(profile, delivery, forge, combMode, mode string) error {
 	if profile != "cli" {
 		return fmt.Errorf("unsupported profile %q in v0.1 (only 'cli' is supported; others arrive in v0.2)", profile)
 	}
@@ -31,6 +81,11 @@ func checkInitChoices(profile, delivery, forge, combMode string) error {
 	}
 	if combMode != "direct" && combMode != "relay" {
 		return fmt.Errorf("invalid --comb-mode=%q (must be 'direct' or 'relay')", combMode)
+	}
+	switch mode {
+	case "", config.GateModeGuard, config.GateModeOpen, config.GateModeHold:
+	default:
+		return fmt.Errorf("invalid --mode=%q (must be 'guard', 'open' or 'hold')", mode)
 	}
 	return nil
 }
@@ -48,6 +103,7 @@ func runInit(args []string, cwd string, stdout, stderr io.Writer) int {
 	rt := initCmd.String("runtime", "claude-code", "Local agent runtime ('claude-code' or 'none')")
 	force := initCmd.Bool("force", false, "Rewrite managed Waggle files (seeded files are never overwritten)")
 	gateOnly := initCmd.Bool("gate-only", false, "Write only the gate workflow, a small config and DECISIONS.md")
+	mode := initCmd.String("mode", "", "Gate mode to seed: 'guard', 'open' (findings are warnings, for a solo repo) or 'hold'. Without it, init asks on a terminal and uses guard otherwise")
 	if err := initCmd.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -58,7 +114,7 @@ func runInit(args []string, cwd string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "waggle init takes no arguments")
 		return exitUsage
 	}
-	if err := checkInitChoices(*profile, *delivery, *forge, *combMode); err != nil {
+	if err := checkInitChoices(*profile, *delivery, *forge, *combMode, *mode); err != nil {
 		fmt.Fprintf(stderr, "waggle init failed: %v\n", err)
 		return exitUsage
 	}
@@ -72,12 +128,25 @@ func runInit(args []string, cwd string, stdout, stderr io.Writer) int {
 		Runtime:   *rt,
 		Force:     *force,
 		GateOnly:  *gateOnly,
+		GateMode:  *mode,
 		BuildInfo: initBuildInfo,
 		Out:       stdout,
 	}
 
+	// A seeded config is never rewritten, so a re-run neither asks nor changes
+	// gate.mode.
+	shown := "unchanged"
+	if _, err := os.Lstat(filepath.Join(cwd, filepath.FromSlash(layout.Config))); err == nil {
+		if *mode != "" {
+			fmt.Fprintf(stdout, "  [note]   %s exists; --mode does not change its gate.mode\n", layout.Config)
+		}
+	} else {
+		opts.GateMode = askGateMode(*mode, stdout)
+		shown = opts.GateMode
+	}
+
 	if opts.GateOnly {
-		fmt.Fprintln(stdout, "Initializing Waggle gate (gate-only)...")
+		fmt.Fprintf(stdout, "Initializing Waggle gate (gate-only, mode=%s)...\n", shown)
 		if err := scaffold.InitRepo(opts); err != nil {
 			fmt.Fprintf(stderr, "waggle init failed: %v\n", err)
 			return 1
@@ -86,8 +155,8 @@ func runInit(args []string, cwd string, stdout, stderr io.Writer) int {
 			layout.GateWorkflow, layout.Config, layout.Decisions)
 		return 0
 	}
-	fmt.Fprintf(stdout, "Initializing Waggle Hive (profile=%s, delivery=%s, comb=%s, runtime=%s)...\n",
-		opts.Profile, opts.Delivery, opts.CombMode, opts.Runtime)
+	fmt.Fprintf(stdout, "Initializing Waggle Hive (profile=%s, delivery=%s, comb=%s, runtime=%s, mode=%s)...\n",
+		opts.Profile, opts.Delivery, opts.CombMode, opts.Runtime, shown)
 	if err := scaffold.InitRepo(opts); err != nil {
 		fmt.Fprintf(stderr, "waggle init failed: %v\n", err)
 		return 1

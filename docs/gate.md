@@ -151,10 +151,11 @@ Exit 0 pass, 1 check failed, 2 usage, 3 git or I/O error. No override flag exist
 
 ## 11. Config reference
 
-`.waggle/control/config.yaml`, as `waggle init --gate-only` seeds it (`internal/scaffold/templates/gate-config.yaml.tmpl:9-17`):
+`.waggle/control/config.yaml`, as `waggle init --gate-only` seeds it (`internal/scaffold/templates/gate-config.yaml.tmpl:9-19`):
 
 - `waggle.pin`: the Waggle build the repo runs, a release tag or a 40-hex commit. Change it only through `waggle upgrade`. The commit of `waggle upgrade --pr` is a `Head Keeper: ` maintainer commit (section 2) that merges with an admin bypass, and its decision entry is a separate `waggle decide` step after the merge.
 - `forge.provider`: `github`. `forge.remote`: `origin`; claims are pushed to this remote and the gate fetches them from it.
+- `gate.mode`: `guard`, `open` or `hold`, as `waggle init` seeds it (section 12). `guard` and `hold` fail the check on a lease, tier or decision finding; `open` reports those findings as warnings and passes, for a solo repo (T-076). A broken base config, a git error or a range too large to check fails in every mode (D-382). Raising the mode later is a Tier 3 config change.
 - `gate.protected_paths`: comma separated repo-relative paths whose change fails the check unless a listed approver's approval and a re-run pass it, or the Head Keeper's signature on the head commit does (section 6), or an admin bypasses (L11).
 - `.waggle/control/allowed_signers` (a separate file, not a config key): the Head Keeper's SSH key in `ssh-keygen` allowed_signers format, read from the base commit (section 6).
 - `gate.approvers`: comma separated GitHub logins, without `@`.
@@ -163,9 +164,11 @@ The gate reads `gate.protected_paths` and `gate.approvers` from the config at th
 
 ## 12. Install and `waggle doctor`
 
-`waggle init --gate-only` writes `.github/workflows/waggle-gate.yml`, `.waggle/control/config.yaml` and `.waggle/hive/DECISIONS.md` (`internal/scaffold/init.go:391-397`). It refuses any forge but `github` (`:402-404`) and a build that has neither a clean commit stamp (a `vcs.revision` with `vcs.modified` false) nor a release tag, with `this build has no commit or release tag to pin the gate Action to` (`:105-156, 162, 426-429`); it does not check that the commit was pushed (L10). It prints `Gate initialized. Next: commit .github/workflows/waggle-gate.yml, .waggle/control/config.yaml and .waggle/hive/DECISIONS.md, then require the check verify-leases-and-tiers on your default branch.` (`cmd/waggle/main.go:58-65`).
+`waggle init --gate-only` writes `.github/workflows/waggle-gate.yml`, `.waggle/control/config.yaml` and `.waggle/hive/DECISIONS.md` (`internal/scaffold/init.go:414-418`). It refuses any forge but `github` (`:423-425`) and a build that has neither a clean commit stamp (a `vcs.revision` with `vcs.modified` false) nor a release tag, with `this build has no commit or release tag to pin the gate Action to` (`:105-156, 162, 448-451`); it does not check that the commit was pushed (L10). It prints `Gate initialized. Next: commit .github/workflows/waggle-gate.yml, .waggle/control/config.yaml and .waggle/hive/DECISIONS.md, then require the check verify-leases-and-tiers on your default branch.` (`cmd/waggle/main.go:58-65`).
 
-Build `waggle` from a clean clone of a pushed commit, checked out at `<commit-sha>`, with `go build -o <path outside the clone>/waggle ./cmd/waggle`. Do not build into the clone root: the untracked binary makes the next build stamp a modified tree, and `init --gate-only` then refuses (`internal/scaffold/init.go:426-429`).
+`waggle init` (full or `--gate-only`) seeds `gate.mode` (T-080). `--mode guard|open|hold` sets it. Without `--mode`, when stdin is a terminal, init asks `Is this a solo repo, where you are the only one who merges?` with `[y/N]`: only `y` or `yes` (any case) writes `open`, and anything else, an empty line or end of input writes `guard`. With no terminal (a pipe, a file, CI) it asks nothing and writes `guard`, so every install that did not opt in starts in `guard` (D-382). An unknown `--mode` is a usage error (exit 2) before anything is written. When `.waggle/control/config.yaml` already exists, init does not ask, never changes its `gate.mode`, and with `--mode` prints `[note]   .waggle/control/config.yaml exists; --mode does not change its gate.mode` (`cmd/waggle/init.go`).
+
+Build `waggle` from a clean clone of a pushed commit, checked out at `<commit-sha>`, with `go build -o <path outside the clone>/waggle ./cmd/waggle`. Do not build into the clone root: the untracked binary makes the next build stamp a modified tree, and `init --gate-only` then refuses (`internal/scaffold/init.go:448-451`).
 
 The install PR changes `.github/workflows/` and `.waggle/`, so it fails its own gate. If a rule already requires the check, it needs an admin merge (section 5).
 
