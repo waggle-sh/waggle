@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "ticket_id": "T-129",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "light",
+  "directories": [
+    "docs/records-t129"
+  ],
+  "claimed_at": "2026-12-10T16:42:56Z",
+  "expires_at": "2026-12-10T17:12:56Z",
+  "branches": [
+    "records-1210"
+  ]
+}
