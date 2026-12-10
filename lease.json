@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "ticket_id": "T-161",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "cmd/waggle/next.go",
+    "cmd/waggle/next_remote.go",
+    "cmd/waggle/next_remote_test.go",
+    "cmd/waggle/next_test.go",
+    "docs/claims.md"
+  ],
+  "claimed_at": "2026-12-10T16:45:52Z",
+  "expires_at": "2026-12-12T16:45:52Z",
+  "branches": [
+    "t-161",
+    "t-161b"
+  ]
+}
