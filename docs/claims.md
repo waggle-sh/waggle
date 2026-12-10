@@ -202,7 +202,38 @@ The block holds these settings:
 
 Only `claims.sources` and `claims.max_per_holder` are named in the design. The other key names are not specified here; a later config ticket decides.
 
-Create the two labels, `claimed` and `waggle-task`, in the repo. Run `waggle sweep` from a timer every 15 minutes, with a fine-grained token limited to the repo's contents and issues. Do not use a GitHub-hosted scheduled workflow: it is delayed under load and a custom ref push triggers none.
+### Set up with `waggle init --claims`
+
+`waggle init --claims [--no-labels]` sets up a repo for claims only. It adds no hive, no gate and no ruleset. It works in the current directory and has no `--repo` flag. It prints `Initializing Waggle claims...` and then one line per step. It commits nothing.
+
+What it writes:
+
+- `waggle.yml` at the repo root, seeded with `version: 1` and a `claims:` block of `sources: backlog, github` and `max_per_holder: 5`. This is the file the loader reads for a claims-only repo. It prints `[create] waggle.yml`.
+- One block in `AGENTS.md`, between the marker lines `<!-- waggle:claims:start -->` and `<!-- waggle:claims:end -->`. The block tells agents how to claim with only `gh`, how to claim Backlog.md tasks with `waggle claim`, and who owns steering files. A new file prints `[create] AGENTS.md (waggle block)`. An existing file prints `[edit] AGENTS.md (waggle block)`, and only the text between the markers changes. Malformed markers and a symlink are refused before anything is written.
+- If the repo has a `CLAUDE.md`, it prints a note that Claude Code reads `CLAUDE.md` and not `AGENTS.md`. It does not edit `CLAUDE.md`.
+
+The config choice depends on the repo:
+
+- A hive repo already has `.waggle/control/config.yaml`. Init writes no `waggle.yml` there. It prints `[note]` and the `claims:` block to add to that file by hand.
+- If both files exist, it prints a `[warn]` that neither was changed. Remove one of them.
+- If `waggle.yml` already exists, it prints `[skip] waggle.yml (seeded)` and leaves it alone. It warns if the file does not parse.
+- A repo with the old layout (`.waggle/control/roles` or the old `config.yaml` path) is refused.
+
+Labels. Init creates `claimed` and `waggle-task` on the `origin` remote when GitHub auth is available, from `gh auth login` or `GITHUB_TOKEN`. The token needs write access to issues on the repo. It prints `labels: <owner>/<repo> (creating a label needs write access to issues on this repo)` and then `[create] label <name>` or `[skip]   label <name> (exists)` for each. A 422 on create counts as already there. A label that fails prints `[warn]   label <name>: <error>`, and the run still exits 0.
+
+Without auth, or without a `github.com` origin, the files are still written. Init prints `[warn]   labels not created: no GitHub auth (run gh auth login, or set GITHUB_TOKEN)`. For a missing remote the cause is `no origin remote, or it is not a github.com remote`. Then it prints `Create the labels by hand:` and the two `gh label create` commands, one per label. Exit is 0.
+
+`--no-labels` skips the label calls and prints the same two `gh label create` commands. Use it when you create labels another way. `--no-labels` without `--claims` is a usage error: `waggle init: --no-labels needs --claims`, exit 2.
+
+A rerun is safe. The `AGENTS.md` block is replaced in place, so a current block prints `[skip]   AGENTS.md (waggle block up to date)`. An existing `waggle.yml` is skipped. Labels that exist print `[skip]`.
+
+These flags do not combine with `--claims`: `--gate-only`, `--mode`, `--profile`, `--delivery`, `--forge`, `--comb-mode`, `--runtime` and `--force`. Init prints `waggle init: --claims cannot be combined with --<flag>` and exits 2.
+
+Exit codes: 0 done (a label warning is still 0), 1 init failed (`waggle init failed: <error>`), 2 usage.
+
+At the end init prints the sweep setup. It says that `waggle sweep` expires stale claims, repairs the issue mirror and announces vanished claims, and that nothing else runs it. It says to run it from a timer every 15 minutes, with `GITHUB_TOKEN` (a fine-grained token limited to the repo's contents and issues) and `GITHUB_REPOSITORY=<owner/repo>`. The repo shows as `<owner/repo>` when labels were not created. It suggests `waggle sweep --dry-run` first, and points to the systemd timer, service and wrapper in `examples/sweep/`. You create and store the token. Init never asks for it.
+
+By hand, create the two labels, `claimed` and `waggle-task`, in the repo. Run `waggle sweep` from a timer every 15 minutes, with a fine-grained token limited to the repo's contents and issues. Do not use a GitHub-hosted scheduled workflow: it is delayed under load and a custom ref push triggers none.
 
 ## 9. `waggle next`
 
