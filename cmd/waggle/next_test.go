@@ -975,7 +975,7 @@ func TestNextDocs(t *testing.T) {
 	if !ok {
 		t.Fatal("docs/claims.md has no section 9 for next")
 	}
-	for _, s := range []string{"--claim", "--source", "--label", "--paths", "--json", "at most 5 tries", "nothing_to_claim", "one `ls-remote`", "never the same key twice"} {
+	for _, s := range []string{"--claim", "--source", "--label", "--paths", "--json", "at most 5 tries", "nothing_to_claim", "one `ls-remote`", "never the same key twice", "`GITHUB_REPOSITORY`", "claims remote", "GitHub Enterprise"} {
 		if !strings.Contains(sec, s) {
 			t.Errorf("section 9 does not mention %q", s)
 		}
