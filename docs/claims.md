@@ -209,14 +209,14 @@ Only `claims.sources` and `claims.max_per_holder` are named in the design. The o
 What it writes:
 
 - `waggle.yml` at the repo root, seeded with `version: 1` and a `claims:` block of `sources: backlog, github` and `max_per_holder: 5`. This is the file the loader reads for a claims-only repo. It prints `[create] waggle.yml`.
-- One block in `AGENTS.md`, between the marker lines `<!-- waggle:claims:start -->` and `<!-- waggle:claims:end -->`. The block tells agents how to claim with only `gh`, how to claim Backlog.md tasks with `waggle claim`, and who owns steering files. A new file prints `[create] AGENTS.md (waggle block)`. An existing file prints `[edit] AGENTS.md (waggle block)`, and only the text between the markers changes. Malformed markers and a symlink are refused before anything is written.
+- One block in `AGENTS.md`, between the marker lines `<!-- waggle:claims:start -->` and `<!-- waggle:claims:end -->`. The block tells agents how to claim with only `gh`, how to claim Backlog.md tasks with `waggle claim`, and who owns steering files. A new file prints `[create] AGENTS.md (waggle block)`. An existing file prints `[edit  ] AGENTS.md (waggle block)`, and only the text between the markers changes. Malformed markers and a symlink are refused before anything is written.
 - If the repo has a `CLAUDE.md`, it prints a note that Claude Code reads `CLAUDE.md` and not `AGENTS.md`. It does not edit `CLAUDE.md`.
 
 The config choice depends on the repo:
 
 - A hive repo already has `.waggle/control/config.yaml`. Init writes no `waggle.yml` there. It prints `[note]` and the `claims:` block to add to that file by hand.
 - If both files exist, it prints a `[warn]` that neither was changed. Remove one of them.
-- If `waggle.yml` already exists, it prints `[skip] waggle.yml (seeded)` and leaves it alone. It warns if the file does not parse.
+- If `waggle.yml` already exists, it prints `[skip]   waggle.yml (seeded)` and leaves it alone. It warns if the file does not parse.
 - A repo with the old layout (`.waggle/control/roles` or the old `config.yaml` path) is refused.
 
 Labels. Init creates `claimed` and `waggle-task` on the `origin` remote when GitHub auth is available, from `gh auth login` or `GITHUB_TOKEN`. The token needs write access to issues on the repo. It prints `labels: <owner>/<repo> (creating a label needs write access to issues on this repo)` and then `[create] label <name>` or `[skip]   label <name> (exists)` for each. A 422 on create counts as already there. A label that fails prints `[warn]   label <name>: <error>`, and the run still exits 0.
