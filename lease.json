@@ -6,11 +6,12 @@
   "gate": "full",
   "directories": [
     "cmd/waggle",
+    "docs/claims.md",
     "internal/forge",
     "internal/scaffold"
   ],
-  "claimed_at": "2026-12-10T17:19:38Z",
-  "expires_at": "2026-12-12T17:19:38Z",
+  "claimed_at": "2026-12-10T17:31:19Z",
+  "expires_at": "2026-12-12T17:31:19Z",
   "branches": [
     "t-135",
     "t-135b"
