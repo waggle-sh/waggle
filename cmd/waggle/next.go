@@ -243,24 +243,37 @@ func taskLine(t source.Task) string {
 // nextSources builds the sources to read. A source that cannot be opened is a
 // warning, and failed counts it; an explicit --source github with no token is an
 // error.
-func nextSources(tree source.Tree, o nextOpts, getenv func(string) string) (srcs []source.Source, warns []string, failed int, err error) {
+//
+// With GITHUB_REPOSITORY unset the repository comes from the claims remote when
+// that is a github.com URL (T-161); note then says so, for stderr.
+func nextSources(ctx context.Context, tree source.Tree, o nextOpts, getenv func(string) string, root, remote string) (srcs []source.Source, warns []string, failed int, note string, err error) {
 	want := func(name string) bool { return len(o.sources) == 0 || slices.Contains(o.sources, name) }
 	if want(claims.SourceBacklog) {
 		srcs = append(srcs, source.NewBacklog(tree))
 	}
 	if want(claims.SourceGitHub) {
 		repo, token := getenv("GITHUB_REPOSITORY"), getenv("GITHUB_TOKEN")
+		why, fromRemote := "GITHUB_TOKEN is not set", false
+		if token != "" && repo == "" {
+			if repo, why = nextRepoFromRemote(ctx, root, remote); repo == "" {
+				why = "GITHUB_REPOSITORY is not set and remote " + remote + " " + why
+			}
+			fromRemote = repo != ""
+		}
 		switch {
 		case repo == "" || token == "":
 			if len(o.sources) > 0 {
-				return nil, nil, 0, cerr("environment", 3, "--source github needs GITHUB_REPOSITORY and GITHUB_TOKEN")
+				return nil, nil, 0, "", cerr("environment", 3, "--source github needs GITHUB_TOKEN and a repository (GITHUB_REPOSITORY or a github.com remote)")
 			}
-			warns = append(warns, "github source skipped: GITHUB_REPOSITORY or GITHUB_TOKEN is not set")
+			warns = append(warns, "github source skipped: "+why)
 		default:
 			if l, lerr := newIssueLister(repo, token); lerr != nil {
 				warns, failed = append(warns, "github: the issue source could not be opened"), failed+1
 			} else {
 				srcs = append(srcs, source.NewIssues(l))
+				if fromRemote {
+					note = fmt.Sprintf("waggle next: github issues from %s (remote %s)", repo, remote)
+				}
 			}
 		}
 	}
@@ -268,7 +281,7 @@ func nextSources(tree source.Tree, o nextOpts, getenv func(string) string) (srcs
 	if _, rerr := tree.ReadDir(layout.TasksDir); want(claims.SourceHive) && !errors.Is(rerr, source.ErrNotFound) {
 		srcs = append(srcs, source.NewHive(tree))
 	}
-	return srcs, warns, failed, nil
+	return srcs, warns, failed, note, nil
 }
 
 // runNext implements `waggle next`.
@@ -320,9 +333,12 @@ func runNext(args []string, stdout, stderr io.Writer, getenv func(string) string
 		return failClaims(o, "", err)
 	}
 	defer tree.Close()
-	srcs, warns, failed, err := nextSources(tree, opts, getenv)
+	srcs, warns, failed, note, err := nextSources(ctx, tree, opts, getenv, root, env.remote)
 	if err != nil {
 		return failClaims(o, "", err)
+	}
+	if note != "" {
+		fmt.Fprintln(stderr, clean(note))
 	}
 	order := defaultNextOrder
 	if len(opts.sources) > 0 {
