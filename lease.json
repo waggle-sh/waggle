@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "ticket_id": "T-135",
+  "keeper_id": "paulternate",
+  "role": "builder",
+  "gate": "full",
+  "directories": [
+    "cmd/waggle",
+    "internal/forge",
+    "internal/scaffold"
+  ],
+  "claimed_at": "2026-12-10T17:19:38Z",
+  "expires_at": "2026-12-12T17:19:38Z",
+  "branches": [
+    "t-135",
+    "t-135b"
+  ]
+}
