@@ -112,6 +112,8 @@ func runInit(args []string, cwd string, stdout, stderr io.Writer) int {
 	force := initCmd.Bool("force", false, "Rewrite managed Waggle files (seeded files are never overwritten)")
 	gateOnly := initCmd.Bool("gate-only", false, "Write only the gate workflow, a small config and DECISIONS.md")
 	mode := initCmd.String("mode", "", "Gate mode to seed: 'guard', 'open' (findings are warnings, for a solo repo) or 'hold'. Without it, init asks on a terminal and uses guard otherwise")
+	claims := initCmd.Bool("claims", false, "Claims-only install: waggle.yml, an AGENTS.md section and the two labels; no hive, gate or ruleset")
+	noLabels := initCmd.Bool("no-labels", false, "With --claims, do not create the labels (print the gh commands instead)")
 	if err := initCmd.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -121,6 +123,9 @@ func runInit(args []string, cwd string, stdout, stderr io.Writer) int {
 	if initCmd.NArg() > 0 {
 		fmt.Fprintln(stderr, "waggle init takes no arguments")
 		return exitUsage
+	}
+	if *claims || *noLabels {
+		return runInitClaims(initCmd, *claims, *noLabels, cwd, stdout, stderr)
 	}
 	if err := checkInitChoices(*profile, *delivery, *forge, *combMode, *mode); err != nil {
 		fmt.Fprintf(stderr, "waggle init failed: %v\n", err)

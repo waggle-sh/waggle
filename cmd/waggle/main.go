@@ -157,7 +157,7 @@ Usage:
   waggle <command> [flags]
 
 Commands:
-  init      Scaffold .waggle/control/, .waggle/hive/, the gate workflow, and local runtime shims (--gate-only: the gate workflow, a small config and DECISIONS.md)
+  init      Scaffold .waggle/control/, .waggle/hive/, the gate workflow, and local runtime shims (--gate-only: the gate workflow, a small config and DECISIONS.md; --claims: only waggle.yml, an AGENTS.md section and two labels)
   decide    Append one decision entry to .waggle/hive/DECISIONS.md from a JSON file (--file)
   gate      Merge-gate checks CI runs against a pull request: verify, decisions, leases, tiers
   dispatch  Claim a ticket, run a worker in a worktree, check its changes against the claim (waggle dispatch <ticket> --help)
