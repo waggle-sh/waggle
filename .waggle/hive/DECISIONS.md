@@ -8368,3 +8368,102 @@
 **Keeper choice:** Option 1, approved by the Head Keeper on 2026-12-08 at 7:12 PM PST (relayed in writing by the orchestrator, Orca item 171, event e7945), in the words "Yes, build it", to the question "Build the Waggle change so clean records-only PRs merge with no bypass and no line from you?". It ships in the next Waggle release, and both T-138 queens and Expo move to it.
 
 **Rationale:** Hive paths cannot be leased, so every records batch failed the lease check and merged with --admin (PRs 445, 448, 451) or waited for a Keeper line. Added media and review files carry no instructions the hive acts on, and the queen's scan-hive.sh privacy and dash scan still runs before the PR opens. Every modification or deletion of a task, config or control file keeps needing the Keeper line.
+
+## D-432: Item 11: the claims-first freeze holds until the T-138 trial ends
+
+- **Date:** 2026-12-10
+- **Kind:** strategy
+- **Tickets:** T-069, T-070, T-108, T-109, T-110, T-111, T-112, T-138
+- **Supersedes:** none
+
+**Question:** Keep the claims-first tasks frozen until the trial ends Dec 22?
+
+**Options considered:**
+1. Keep frozen until Dec 22
+2. Lift now
+3. Lift only T-108 to T-112
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, answered by the Head Keeper on Orca item 11 (event e8925, read by the orchestrator at 5:52 AM Pacific Time on 2026-12-10), in the words "Keep the claims-first tasks frozen until the trial ends Dec 22? → Keep frozen until Dec 22".
+
+**Rationale:** T-069, T-070 and T-108 to T-112 stay held (T-121 stays held on its own ruling) until the T-138 trial window ends at 2026-12-23T02:01Z (Dec 22 6:01 PM Pacific Time).
+
+## D-433: Item 11: v0.1.10 is built now and released after the T-138 trial
+
+- **Date:** 2026-12-10
+- **Kind:** publish
+- **Tickets:** T-135, T-138, T-161
+- **Supersedes:** none
+
+**Question:** When should Waggle v0.1.10 release?
+
+**Options considered:**
+1. Build now, release after Dec 22
+2. Release as soon as merged and keep the trial queens on v0.1.9
+3. Release and move the trial queens
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, answered by the Head Keeper on Orca item 11 (event e8925, read by the orchestrator at 5:52 AM Pacific Time on 2026-12-10), in the words "When should Waggle v0.1.10 release? → Build now, release after Dec 22".
+
+**Rationale:** Approved v0.1.10 work is built, guarded and merged now. No tag and no publish happen before the trial ends; the tag still needs the Head Keeper's yes then.
+
+## D-434: T-129: brief the Linear source now; approve the brief with Q-T-129-1 to 10 as recommended
+
+- **Date:** 2026-12-10
+- **Kind:** scope
+- **Tickets:** T-129
+- **Supersedes:** none
+
+**Question:** Write the brief for the Linear source now so its build starts Dec 23? Then: approve the T-129 brief (#461 at fc2f77f) with its ten open questions?
+
+**Options considered:**
+1. Brief it now; approve with all ten Recommended options
+2. Wait until the trial ends
+3. Skip Linear
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1. Briefing: answered on Orca item 11 (event e8925, read 5:52 AM Pacific Time on 2026-12-10), in the words "Write the brief for the Linear source now so its build starts Dec 23? → Yes, brief it now". Approval: answered on Orca item 200 (event e9039, read 8:27 AM Pacific Time on 2026-12-10), in the words "Done, all ten as recommended", with the comment "waggle-approve fc2f77f736dd2f4602aeef736f06f5a6d835cbd5" on #461 at 2026-12-10T16:26:22Z.
+
+**Rationale:** Two first-review guards on different models (AWS, Fable), fix round 1 and a confirming guard passed at 3bd80a3; a main merge confirmed at fc2f77f; #461 merged as e0cce79. Q-T-129-1 to Q-T-129-10 are ruled with the Recommended option each (personal LINEAR_API_KEY, native priority onto the five buckets with the active cycle as ordinal, ln-<team>-<n> keys only, one sticky comment, a visible plain first line, four ordered phases, record source linear, docs as a later one-entry ticket, D-205 review depth, no new issue filter setting). No T-129 build starts before 2026-12-23 (D-412).
+
+## D-435: Item 11: remove the leftover T-073 guard worktree
+
+- **Date:** 2026-12-10
+- **Kind:** delete
+- **Tickets:** T-073
+- **Supersedes:** none
+
+**Question:** Remove the leftover guard worktree from Nov 21 (its PR 266 merged, run record kept)?
+
+**Options considered:**
+1. Yes, remove it
+2. Leave it
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, answered by the Head Keeper on Orca item 11 (event e8925, read by the orchestrator at 5:52 AM Pacific Time on 2026-12-10), in the words "Remove the leftover guard worktree from Nov 21 (its PR 266 merged, run record kept)? → Yes, remove it".
+
+**Rationale:** PR 266 is merged (fdc9b15); the worktree was clean and its head 750caf9 is on main. Removed with waggle dispatch clean --role guard T-073 from the pin build; run record T-073-guard-1 is kept.
+
+## D-436: T-143: approve the brief; Q-T143-7 as recommended
+
+- **Date:** 2026-12-10
+- **Kind:** scope
+- **Tickets:** T-143
+- **Supersedes:** none
+
+**Question:** Approve the T-143 brief (#459 at b69b7ae), whose Q-T143-7 openly widens D-417's wording on an empty actor, grace claims and owner or lead holders?
+
+**Options considered:**
+1. Approve; Q-T143-7 Recommended, keep all three widenings
+2. Approve with D-417's wording
+3. Send back
+
+**Hive recommendation:** Option 1.
+
+**Keeper choice:** Option 1, answered by the Head Keeper on Orca item 200 (event e8998, read 7:33 AM Pacific Time on 2026-12-10) with "Done" and the comment "waggle-approve b69b7aee23bc9cefd8a619f7193aa1e5d30865f7" on #459 at 2026-12-10T15:32:29Z.
+
+**Rationale:** Two first-review guards (AWS, Fable) found must-fixes, fixed in round 1 and confirmed; #459 merged as 7b2a966. Q-T143-1 and Q-T143-4 are not ruled, so no T-143 build starts until they are. This widens the wording of D-417 Q-T124-12 option 1 for T-143 only; D-417 stands.
